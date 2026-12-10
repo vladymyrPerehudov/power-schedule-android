@@ -1,7 +1,9 @@
 package dev.powerschedule
 
 import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 
 const val DEFAULT_GROUP = "1.2"
 const val DEFAULT_DEBUG_KEY = "MTAzMi80NzkwNC8z"
@@ -13,12 +15,31 @@ data class AppConfig(
     val timeParam: String = DEFAULT_TIME_PARAM,
 )
 
+enum class ManualKind { CHANGED, SAME, ERROR }
+
+/** What the last fetch told the user; shown as a banner until the next fetch. */
+data class ManualResult(
+    val kind: ManualKind,
+    val text: String,
+    val atMillis: Long,
+    /** Day -> "NEW" or "UPDATED", shown next to the heading of that day. */
+    val marks: Map<String, String>,
+)
+
 /** What the app remembers between launches: the last fetched schedules and fetch status. */
 data class AppState(
     val days: Map<String, DaySchedule> = emptyMap(),
     val lastSuccessMillis: Long = 0L,
     val lastError: String? = null,
-    val note: String = "",
+    val manual: ManualResult? = null,
+)
+
+/** The result of applying a successful fetch to the saved state. */
+data class Applied(
+    val state: AppState,
+    val changes: List<Change>,
+    val initialLoad: Boolean,
+    val noData: Boolean,
 )
 
 /** Pure state transitions for a fetch, kept free of Android types so they are easy to test. */
@@ -26,18 +47,11 @@ object Refresh {
     fun success(
         state: AppState,
         current: Map<String, DaySchedule>,
-        group: String,
         today: LocalDate,
         nowMillis: Long,
-    ): AppState {
+    ): Applied {
         val previous = state.days.mapValues { it.value.times }
         val changes = detectChanges(previous, current)
-        val note = when {
-            current.isEmpty() -> "The API returned no schedule data for group $group"
-            previous.isEmpty() -> ""
-            changes.isEmpty() -> "No changes since the previous fetch"
-            else -> "New or changed since the previous fetch: " + changes.joinToString(", ") { it.day }
-        }
         // Keep today and later days so a day that is briefly missing from the API stays visible.
         val todayIso = today.toString()
         val merged = LinkedHashMap<String, DaySchedule>()
@@ -45,11 +59,86 @@ object Refresh {
             if (day >= todayIso) merged[day] = entry
         }
         merged.putAll(current)
-        return state.copy(days = merged, lastSuccessMillis = nowMillis, lastError = null, note = note)
+        val next = state.copy(days = merged, lastSuccessMillis = nowMillis, lastError = null)
+        return Applied(next, changes, initialLoad = previous.isEmpty(), noData = current.isEmpty())
     }
 
     fun failure(state: AppState, message: String): AppState =
         state.copy(lastError = message.take(200))
+}
+
+fun manualResultForSuccess(applied: Applied, group: String, atMillis: Long): ManualResult {
+    val changes = applied.changes
+    return when {
+        applied.noData -> ManualResult(
+            ManualKind.SAME,
+            "The API returned no schedule data for group $group",
+            atMillis,
+            emptyMap(),
+        )
+        changes.isEmpty() -> ManualResult(
+            ManualKind.SAME,
+            "No changes since the previous fetch",
+            atMillis,
+            emptyMap(),
+        )
+        applied.initialLoad -> ManualResult(
+            ManualKind.CHANGED,
+            "Schedule loaded: " + changes.joinToString(", ") { it.day },
+            atMillis,
+            emptyMap(),
+        )
+        else -> ManualResult(
+            ManualKind.CHANGED,
+            "Updated: " + changes.joinToString("; ") {
+                if (it.kind == "New") "${it.day} is new" else "${it.day} changed"
+            },
+            atMillis,
+            changes.associate { it.day to if (it.kind == "New") "NEW" else "UPDATED" },
+        )
+    }
+}
+
+fun manualResultForFailure(
+    message: String,
+    lastSuccessMillis: Long,
+    atMillis: Long,
+    zone: ZoneId,
+): ManualResult {
+    var text = "Fetch failed: ${message.take(120)}"
+    if (lastSuccessMillis > 0L) {
+        val local = Instant.ofEpochMilli(lastSuccessMillis).atZone(zone)
+        text += ". Showing data from ${formatMinutes(local.hour * 60 + local.minute)}"
+    }
+    return ManualResult(ManualKind.ERROR, text, atMillis, emptyMap())
+}
+
+private fun ManualResult.toJson(): JSONObject {
+    val marksJson = JSONObject()
+    for ((day, mark) in marks) marksJson.put(day, mark)
+    return JSONObject()
+        .put("kind", kind.name)
+        .put("text", text)
+        .put("atMillis", atMillis)
+        .put("marks", marksJson)
+}
+
+private fun manualFromJson(obj: JSONObject): ManualResult? {
+    val kind = try {
+        ManualKind.valueOf(obj.optString("kind"))
+    } catch (e: IllegalArgumentException) {
+        return null
+    }
+    val marks = LinkedHashMap<String, String>()
+    val marksJson = obj.optJSONObject("marks")
+    if (marksJson != null) {
+        val keys = marksJson.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            marks[key] = marksJson.optString(key)
+        }
+    }
+    return ManualResult(kind, obj.optString("text"), obj.optLong("atMillis", 0L), marks)
 }
 
 fun AppState.toJson(): String {
@@ -63,7 +152,7 @@ fun AppState.toJson(): String {
         .put("days", daysJson)
         .put("lastSuccessMillis", lastSuccessMillis)
         .put("lastError", lastError ?: JSONObject.NULL)
-        .put("note", note)
+        .put("manual", manual?.toJson() ?: JSONObject.NULL)
         .toString()
 }
 
@@ -87,7 +176,7 @@ fun appStateFromJson(text: String?): AppState {
             days = days,
             lastSuccessMillis = root.optLong("lastSuccessMillis", 0L),
             lastError = if (root.isNull("lastError")) null else root.optString("lastError"),
-            note = root.optString("note", ""),
+            manual = root.optJSONObject("manual")?.let { manualFromJson(it) },
         )
     } catch (e: Exception) {
         AppState()

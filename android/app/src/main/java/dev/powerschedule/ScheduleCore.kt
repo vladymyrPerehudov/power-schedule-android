@@ -158,13 +158,19 @@ fun dayTitle(day: String): String {
 
 /**
  * The text shown to the user: one "Last update" line (the newest publish time of any
- * day) followed by one block per day, in date order.
+ * day) followed by one block per day, in date order. [marks] maps a day to a short tag
+ * ("NEW", "UPDATED") shown after its heading.
  */
-fun renderDays(days: Map<String, DaySchedule>, zone: ZoneId): String {
+fun renderDays(
+    days: Map<String, DaySchedule>,
+    zone: ZoneId,
+    marks: Map<String, String> = emptyMap(),
+): String {
     if (days.isEmpty()) return ""
     val sorted = days.toSortedMap()
     val blocks = sorted.entries.joinToString("\n\n") { (day, entry) ->
-        dayTitle(day) + "\n" + formatSchedule(entry.times)
+        val tag = marks[day]?.let { "  \u00A0$it\u00A0" } ?: ""
+        dayTitle(day) + tag + "\n" + formatSchedule(entry.times)
     }
     val update = latestUpdate(sorted.values, zone)
     return if (update.isEmpty()) blocks else "Last update: $update\n\n$blocks"

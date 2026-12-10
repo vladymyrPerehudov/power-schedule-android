@@ -138,23 +138,36 @@ private fun parseInstant(text: String): Instant? =
         }
     }
 
-/** The most recent publish time among [entries] as "yyyy-MM-dd HH:mm" in [zone], or "". */
-fun latestUpdate(entries: Collection<DaySchedule>, zone: ZoneId): String {
-    val latest = entries.mapNotNull { parseInstant(it.published) }.maxOrNull() ?: return ""
-    val local = latest.atZone(zone)
+private fun formatLocal(instant: Instant, zone: ZoneId): String {
+    val local = instant.atZone(zone)
     return "${local.toLocalDate()} ${pad2(local.hour)}:${pad2(local.minute)}"
 }
 
-/** Heading of a day's block, e.g. "📅 2026-12-10 (Thursday)". */
-fun dayTitle(day: String): String {
+/** A publish timestamp as "yyyy-MM-dd HH:mm" in [zone], or "" if it cannot be parsed. */
+fun formatTimestamp(published: String, zone: ZoneId): String {
+    val instant = parseInstant(published) ?: return ""
+    return formatLocal(instant, zone)
+}
+
+/** The most recent publish time among [entries] as "yyyy-MM-dd HH:mm" in [zone], or "". */
+fun latestUpdate(entries: Collection<DaySchedule>, zone: ZoneId): String {
+    val latest = entries.mapNotNull { parseInstant(it.published) }.maxOrNull() ?: return ""
+    return formatLocal(latest, zone)
+}
+
+/** A day with its weekday, e.g. "2026-12-10 (Thursday)". */
+fun dayLabel(day: String): String {
     val date = try {
         LocalDate.parse(day)
     } catch (e: DateTimeParseException) {
-        return "\uD83D\uDCC5 $day"
+        return day
     }
     val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-    return "\uD83D\uDCC5 $day ($weekday)"
+    return "$day ($weekday)"
 }
+
+/** Heading of a day's block, e.g. "\uD83D\uDCC5 2026-12-10 (Thursday)". */
+fun dayTitle(day: String): String = "\uD83D\uDCC5 ${dayLabel(day)}"
 
 /**
  * The text shown to the user: one "Last update" line (the newest publish time of any

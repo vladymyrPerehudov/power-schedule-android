@@ -11,6 +11,13 @@ class Store(context: Context) {
         group = prefs.getString(KEY_GROUP, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_GROUP,
         debugKey = prefs.getString(KEY_DEBUG_KEY, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_DEBUG_KEY,
         timeParam = prefs.getString(KEY_TIME_PARAM, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_TIME_PARAM,
+        autoEnabled = prefs.getBoolean(KEY_AUTO_ENABLED, true),
+        intervalMinutes = prefs.getInt(KEY_INTERVAL, DEFAULT_INTERVAL_MINUTES)
+            .coerceIn(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES),
+        // An empty value is a valid choice here (check around the clock), so only a
+        // missing key falls back to the default.
+        activeStart = prefs.getString(KEY_ACTIVE_START, DEFAULT_ACTIVE_START) ?: DEFAULT_ACTIVE_START,
+        activeEnd = prefs.getString(KEY_ACTIVE_END, DEFAULT_ACTIVE_END) ?: DEFAULT_ACTIVE_END,
     )
 
     fun saveConfig(config: AppConfig) {
@@ -18,7 +25,11 @@ class Store(context: Context) {
             .putString(KEY_GROUP, config.group)
             .putString(KEY_DEBUG_KEY, config.debugKey)
             .putString(KEY_TIME_PARAM, config.timeParam)
-            .apply()
+            .putBoolean(KEY_AUTO_ENABLED, config.autoEnabled)
+            .putInt(KEY_INTERVAL, config.intervalMinutes)
+            .putString(KEY_ACTIVE_START, config.activeStart)
+            .putString(KEY_ACTIVE_END, config.activeEnd)
+            .commit()
     }
 
     fun loadState(): AppState = appStateFromJson(prefs.getString(KEY_STATE, null))
@@ -32,6 +43,10 @@ class Store(context: Context) {
         const val KEY_GROUP = "group"
         const val KEY_DEBUG_KEY = "debug_key"
         const val KEY_TIME_PARAM = "time_param"
+        const val KEY_AUTO_ENABLED = "auto_enabled"
+        const val KEY_INTERVAL = "interval_minutes"
+        const val KEY_ACTIVE_START = "active_start"
+        const val KEY_ACTIVE_END = "active_end"
         const val KEY_STATE = "state"
     }
 }

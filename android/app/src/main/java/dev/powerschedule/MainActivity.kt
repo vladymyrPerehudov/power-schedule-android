@@ -1,8 +1,15 @@
 package dev.powerschedule
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
@@ -13,6 +20,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.time.Instant
@@ -30,15 +38,34 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var scheduleView: TextView
     private lateinit var bannerView: TextView
+    private lateinit var autoSwitch: Switch
+    private lateinit var intervalInput: EditText
+    private lateinit var startInput: EditText
+    private lateinit var endInput: EditText
     private lateinit var groupInput: EditText
     private lateinit var debugKeyInput: EditText
     private lateinit var timeInput: EditText
+    private lateinit var permissionsView: TextView
+    private lateinit var notificationsButton: Button
+    private lateinit var batteryButton: Button
+    private lateinit var alarmsButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        Notifier.ensureChannels(this)
         setContentView(buildUi())
         loadSettingsIntoInputs()
+        if (Build.VERSION.SDK_INT >= 33 && !Notifier.canNotify(this)) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        }
+        // Make sure the alarm chain exists (first launch, or after a force stop).
+        if (store.loadConfig().autoEnabled && !Scheduler.isScheduled(this)) Scheduler.scheduleNext(this)
+        render()
+    }
+
+    override fun onResume() {
+        super.onResume()
         render()
     }
 
@@ -46,6 +73,17 @@ class MainActivity : Activity() {
         executor.shutdown()
         super.onDestroy()
     }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        render()
+    }
+
+    // ---------------------------------------------------------------- UI building
 
     private fun buildUi(): View {
         val column = LinearLayout(this).apply {
@@ -70,7 +108,6 @@ class MainActivity : Activity() {
         }
         column.addWithMargin(fetchButton, 20)
 
-        // Result of the last fetch: green = changed, grey = no changes, red = failed.
         bannerView = TextView(this).apply {
             textSize = 14f
             setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -78,28 +115,60 @@ class MainActivity : Activity() {
         }
         column.addWithMargin(bannerView, 10)
 
+        column.addWithMargin(heading("Settings"), 32)
+        autoSwitch = Switch(this).apply { text = "Auto check" }
+        column.addWithMargin(autoSwitch, 8)
+        intervalInput = addInput(column, "Check interval, minutes (1-120)", numeric = true)
+        startInput = addInput(column, "Active from, HH:MM (Kyiv time)")
+        endInput = addInput(column, "Active until, HH:MM")
         column.addWithMargin(TextView(this).apply {
-            text = "Settings"
-            textSize = 18f
-        }, 32)
+            text = "Outside this window no checks run. Leave both empty to check around the clock."
+            textSize = 12f
+        }, 4)
         groupInput = addInput(column, "Group (subqueue), e.g. 1.2")
         debugKeyInput = addInput(column, "x-debug-key header")
         timeInput = addInput(column, "time query parameter")
-
         column.addWithMargin(Button(this).apply {
             text = "Save settings"
             setOnClickListener { saveSettings() }
         }, 12)
 
+        column.addWithMargin(heading("Background checks"), 32)
+        permissionsView = TextView(this).apply { textSize = 14f }
+        column.addWithMargin(permissionsView, 8)
+        notificationsButton = Button(this).apply {
+            text = "Notification settings"
+            setOnClickListener { openNotificationSettings() }
+        }
+        column.addWithMargin(notificationsButton, 8)
+        batteryButton = Button(this).apply {
+            text = "Allow background work"
+            setOnClickListener { requestBatteryExemption() }
+        }
+        column.addWithMargin(batteryButton, 4)
+        alarmsButton = Button(this).apply {
+            text = "Allow exact alarms"
+            setOnClickListener { requestExactAlarms() }
+        }
+        column.addWithMargin(alarmsButton, 4)
+
         return ScrollView(this).apply { addView(column) }
     }
 
-    private fun addInput(column: LinearLayout, label: String): EditText {
+    private fun heading(label: String): TextView = TextView(this).apply {
+        text = label
+        textSize = 18f
+    }
+
+    private fun addInput(column: LinearLayout, label: String, numeric: Boolean = false): EditText {
         column.addWithMargin(TextView(this).apply {
             text = label
             textSize = 13f
         }, 12)
-        val input = EditText(this).apply { setSingleLine(true) }
+        val input = EditText(this).apply {
+            setSingleLine(true)
+            if (numeric) inputType = InputType.TYPE_CLASS_NUMBER
+        }
         column.addWithMargin(input, 0)
         return input
     }
@@ -115,8 +184,14 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    // ---------------------------------------------------------------- actions
+
     private fun loadSettingsIntoInputs() {
         val config = store.loadConfig()
+        autoSwitch.isChecked = config.autoEnabled
+        intervalInput.setText(config.intervalMinutes.toString())
+        startInput.setText(config.activeStart)
+        endInput.setText(config.activeEnd)
         groupInput.setText(config.group)
         debugKeyInput.setText(config.debugKey)
         timeInput.setText(config.timeParam)
@@ -124,19 +199,41 @@ class MainActivity : Activity() {
 
     private fun saveSettings() {
         val group = groupInput.text.toString().trim()
+        val interval = intervalInput.text.toString().trim().toIntOrNull()
+        val start = startInput.text.toString().trim()
+        val end = endInput.text.toString().trim()
+
         if (group.isEmpty()) {
             toast("Group must not be empty")
             return
         }
+        if (interval == null || interval !in MIN_INTERVAL_MINUTES..MAX_INTERVAL_MINUTES) {
+            toast("Interval must be between $MIN_INTERVAL_MINUTES and $MAX_INTERVAL_MINUTES minutes")
+            return
+        }
+        val startMinute = if (start.isEmpty()) null else parseClock(start)
+        val endMinute = if (end.isEmpty()) null else parseClock(end)
+        val validHours = (start.isEmpty() && end.isEmpty()) || (startMinute != null && endMinute != null)
+        if (!validHours) {
+            toast("Set both active hours as HH:MM, or leave both empty")
+            return
+        }
+
         val previous = store.loadConfig()
-        val config = AppConfig(
-            group = group,
-            debugKey = debugKeyInput.text.toString().trim().ifEmpty { DEFAULT_DEBUG_KEY },
-            timeParam = timeInput.text.toString().trim().ifEmpty { DEFAULT_TIME_PARAM },
+        store.saveConfig(
+            AppConfig(
+                group = group,
+                debugKey = debugKeyInput.text.toString().trim().ifEmpty { DEFAULT_DEBUG_KEY },
+                timeParam = timeInput.text.toString().trim().ifEmpty { DEFAULT_TIME_PARAM },
+                autoEnabled = autoSwitch.isChecked,
+                intervalMinutes = interval,
+                activeStart = startMinute?.let { formatMinutes(it) } ?: "",
+                activeEnd = endMinute?.let { formatMinutes(it) } ?: "",
+            ),
         )
-        store.saveConfig(config)
         // Another group has a different schedule, so the saved one no longer applies.
         if (group != previous.group) store.saveState(AppState())
+        Scheduler.scheduleNext(this)
         loadSettingsIntoInputs()
         render()
         toast("Settings saved")
@@ -147,7 +244,7 @@ class MainActivity : Activity() {
         fetchButton.text = "Fetching..."
         val appContext = applicationContext
         executor.execute {
-            Fetcher.run(Store(appContext))
+            Fetcher.run(appContext, manual = true)
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 fetchButton.isEnabled = true
@@ -157,8 +254,39 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openSettingsScreen(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (e: Exception) {
+            toast("This screen is not available on your phone")
+        }
+    }
+
+    private fun openNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        openSettingsScreen(intent)
+    }
+
+    private fun requestBatteryExemption() {
+        openSettingsScreen(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+        )
+    }
+
+    private fun requestExactAlarms() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            openSettingsScreen(
+                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")),
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------- rendering
+
     private fun render() {
         val state = store.loadState()
+        val config = store.loadConfig()
         val today = LocalDate.now(KYIV).toString()
         val days = state.days.filterKeys { it >= today }
         val marks = state.manual?.marks ?: emptyMap()
@@ -169,13 +297,31 @@ class MainActivity : Activity() {
             withMarkStyles(renderDays(days, KYIV, marks))
         }
 
-        statusView.text = if (state.lastSuccessMillis == 0L) {
-            "Last fetch: never"
-        } else {
-            "Last fetch: " + stampFormat.format(Instant.ofEpochMilli(state.lastSuccessMillis))
-        }
+        val lines = ArrayList<String>()
+        lines.add(
+            if (state.lastSuccessMillis == 0L) {
+                "Last fetch: never"
+            } else {
+                "Last fetch: " + stampFormat.format(Instant.ofEpochMilli(state.lastSuccessMillis))
+            },
+        )
+        state.lastError?.let { lines.add("Last error: $it") }
+        lines.add(autoCheckSummary(config))
+        statusView.text = lines.joinToString("\n")
 
         renderBanner(state.manual)
+        renderPermissions()
+    }
+
+    private fun autoCheckSummary(config: AppConfig): String {
+        if (!config.autoEnabled) return "Auto check: off"
+        val window = config.activeWindow()
+        val hours = if (window == null) {
+            "around the clock"
+        } else {
+            "${formatMinutes(window.startMinute)}-${formatMinutes(window.endMinute)} (Kyiv time)"
+        }
+        return "Auto check: every ${config.intervalMinutes} min, $hours"
     }
 
     private fun renderBanner(manual: ManualResult?) {
@@ -183,16 +329,30 @@ class MainActivity : Activity() {
             bannerView.visibility = View.GONE
             return
         }
+        val time = timeFormat.format(Instant.ofEpochMilli(manual.atMillis))
         val colors = when (manual.kind) {
             ManualKind.CHANGED -> Pair("#1F3A24", "#9BD8A6")
             ManualKind.SAME -> Pair("#2D2D2D", "#C8C8C8")
             ManualKind.ERROR -> Pair("#3D2220", "#F2A9A3")
         }
-        val time = timeFormat.format(Instant.ofEpochMilli(manual.atMillis))
         bannerView.text = "${manual.text} ($time)"
         bannerView.setBackgroundColor(Color.parseColor(colors.first))
         bannerView.setTextColor(Color.parseColor(colors.second))
         bannerView.visibility = View.VISIBLE
+    }
+
+    private fun renderPermissions() {
+        val notificationsOk = Notifier.canNotify(this)
+        val batteryOk = getSystemService(PowerManager::class.java)!!.isIgnoringBatteryOptimizations(packageName)
+        val alarmsOk = Scheduler.canScheduleExact(this)
+        permissionsView.text = listOf(
+            "Notifications: " + (if (notificationsOk) "allowed" else "blocked, no alerts will be shown"),
+            "Battery: " + (if (batteryOk) "unrestricted" else "optimized, checks may be delayed"),
+            "Exact alarms: " + (if (alarmsOk) "allowed" else "not allowed, checks may be late"),
+        ).joinToString("\n")
+        notificationsButton.visibility = if (notificationsOk) View.GONE else View.VISIBLE
+        batteryButton.visibility = if (batteryOk) View.GONE else View.VISIBLE
+        alarmsButton.visibility = if (alarmsOk) View.GONE else View.VISIBLE
     }
 
     /** Turns the NEW / UPDATED tags in [text] into small coloured labels. */
@@ -222,6 +382,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val FETCH_LABEL = "Fetch now"
+        const val REQUEST_NOTIFICATIONS = 1
 
         // Tags as produced by renderDays: the label wrapped in non-breaking spaces.
         val MARK_STYLES = listOf(

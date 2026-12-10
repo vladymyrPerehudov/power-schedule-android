@@ -1,0 +1,90 @@
+package dev.powerschedule
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+
+/** Posts the push notifications of the background checks. */
+object Notifier {
+    private const val CHANNEL_SCHEDULE = "schedule_changes"
+    private const val CHANNEL_PROBLEMS = "monitor_problems"
+    private const val ID_FAILURE = 1
+
+    private fun manager(context: Context): NotificationManager =
+        context.getSystemService(NotificationManager::class.java)!!
+
+    fun ensureChannels(context: Context) {
+        val manager = manager(context)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_SCHEDULE, "Schedule changes", NotificationManager.IMPORTANCE_HIGH),
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_PROBLEMS, "Monitor problems", NotificationManager.IMPORTANCE_LOW),
+        )
+    }
+
+    fun canNotify(context: Context): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun openAppIntent(context: Context): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )!!
+
+    /** One notification per changed day; a newer change of the same day replaces the old one. */
+    fun notifyChanges(context: Context, changes: List<Change>) {
+        ensureChannels(context)
+        val manager = manager(context)
+        for (change in changes) {
+            val title = (if (change.kind == "New") "New schedule: " else "Schedule updated: ") +
+                dayLabel(change.day)
+            val published = formatTimestamp(change.published, KYIV)
+            val body = formatSchedule(change.schedule) +
+                (if (published.isEmpty()) "" else "\nPublished: $published")
+            val summary = buildBlocks(change.schedule).firstOrNull { it.kind == Kind.OFF }
+                ?.let { formatBlock(it) }
+                ?: formatSchedule(change.schedule).lines().first()
+            val notification = Notification.Builder(context, CHANNEL_SCHEDULE)
+                .setSmallIcon(R.drawable.ic_stat_power)
+                .setContentTitle(title)
+                .setContentText(summary)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setContentIntent(openAppIntent(context))
+                .setAutoCancel(true)
+                .build()
+            manager.notify(notificationId(change.day), notification)
+        }
+    }
+
+    fun notifyFailure(context: Context, message: String) {
+        ensureChannels(context)
+        val notification = Notification.Builder(context, CHANNEL_PROBLEMS)
+            .setSmallIcon(R.drawable.ic_stat_power)
+            .setContentTitle("Power schedule checks are failing")
+            .setContentText(message)
+            .setStyle(Notification.BigTextStyle().bigText(message))
+            .setContentIntent(openAppIntent(context))
+            .setAutoCancel(true)
+            .build()
+        manager(context).notify(ID_FAILURE, notification)
+    }
+
+    fun clearFailure(context: Context) {
+        manager(context).cancel(ID_FAILURE)
+    }
+
+    /** "2026-12-10" -> 20261210, so each day keeps its own notification slot. */
+    private fun notificationId(day: String): Int =
+        day.replace("-", "").toIntOrNull() ?: day.hashCode()
+}

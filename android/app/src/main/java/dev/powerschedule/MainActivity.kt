@@ -146,22 +146,20 @@ class MainActivity : Activity() {
     private fun render() {
         val state = store.loadState()
         val today = LocalDate.now(KYIV).toString()
-        val days = state.days.filterKeys { it >= today }.toSortedMap()
+        val days = state.days.filterKeys { it >= today }
 
         scheduleView.text = if (days.isEmpty()) {
             "No schedule yet. Tap \"$FETCH_LABEL\"."
         } else {
-            days.entries.joinToString("\n\n") { (day, entry) ->
-                dayHeader(day, entry.published, KYIV) + "\n" + formatSchedule(entry.times)
-            }
+            renderDays(days, KYIV)
         }
 
         val lines = ArrayList<String>()
         lines.add(
             if (state.lastSuccessMillis == 0L) {
-                "Last updated: never"
+                "Last fetch: never"
             } else {
-                "Last updated: " + stampFormat.format(Instant.ofEpochMilli(state.lastSuccessMillis))
+                "Last fetch: " + stampFormat.format(Instant.ofEpochMilli(state.lastSuccessMillis))
             },
         )
         if (state.note.isNotEmpty()) lines.add(state.note)

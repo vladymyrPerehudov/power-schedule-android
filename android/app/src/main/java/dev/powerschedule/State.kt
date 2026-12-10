@@ -8,21 +8,39 @@ import java.time.ZoneId
 const val DEFAULT_GROUP = "1.2"
 const val DEFAULT_DEBUG_KEY = "MTAzMi80NzkwNC8z"
 const val DEFAULT_TIME_PARAM = "1032479043"
+const val DEFAULT_INTERVAL_MINUTES = 10
+const val MIN_INTERVAL_MINUTES = 1
+const val MAX_INTERVAL_MINUTES = 120
+const val DEFAULT_ACTIVE_START = "09:30"
+const val DEFAULT_ACTIVE_END = "00:20"
+
+/** How long checks must keep failing before the user is warned. */
+const val FAILURE_ALERT_WINDOW_MINUTES = 30
 
 data class AppConfig(
     val group: String = DEFAULT_GROUP,
     val debugKey: String = DEFAULT_DEBUG_KEY,
     val timeParam: String = DEFAULT_TIME_PARAM,
-)
+    val autoEnabled: Boolean = true,
+    val intervalMinutes: Int = DEFAULT_INTERVAL_MINUTES,
+    val activeStart: String = DEFAULT_ACTIVE_START,
+    val activeEnd: String = DEFAULT_ACTIVE_END,
+) {
+    /** The daily window for automatic checks, or null to check around the clock. */
+    fun activeWindow(): ActiveWindow? = activeWindowOf(activeStart, activeEnd)
+}
+
+/** Consecutive failed checks before a warning notification. */
+fun failureThreshold(intervalMinutes: Int): Int =
+    maxOf(2, FAILURE_ALERT_WINDOW_MINUTES / maxOf(1, intervalMinutes))
 
 enum class ManualKind { CHANGED, SAME, ERROR }
 
-/** What the last fetch told the user; shown as a banner until the next fetch. */
+/** What the last manual fetch told the user; shown as a banner until the next manual fetch. */
 data class ManualResult(
     val kind: ManualKind,
     val text: String,
     val atMillis: Long,
-    /** Day -> "NEW" or "UPDATED", shown next to the heading of that day. */
     val marks: Map<String, String>,
 )
 
@@ -31,6 +49,9 @@ data class AppState(
     val days: Map<String, DaySchedule> = emptyMap(),
     val lastSuccessMillis: Long = 0L,
     val lastError: String? = null,
+    val note: String = "",
+    val failures: Int = 0,
+    val failureAlertSent: Boolean = false,
     val manual: ManualResult? = null,
 )
 
@@ -47,11 +68,18 @@ object Refresh {
     fun success(
         state: AppState,
         current: Map<String, DaySchedule>,
+        group: String,
         today: LocalDate,
         nowMillis: Long,
     ): Applied {
         val previous = state.days.mapValues { it.value.times }
         val changes = detectChanges(previous, current)
+        val note = when {
+            current.isEmpty() -> "The API returned no schedule data for group $group"
+            previous.isEmpty() -> ""
+            changes.isEmpty() -> "No changes since the previous fetch"
+            else -> "New or changed since the previous fetch: " + changes.joinToString(", ") { it.day }
+        }
         // Keep today and later days so a day that is briefly missing from the API stays visible.
         val todayIso = today.toString()
         val merged = LinkedHashMap<String, DaySchedule>()
@@ -59,29 +87,31 @@ object Refresh {
             if (day >= todayIso) merged[day] = entry
         }
         merged.putAll(current)
-        val next = state.copy(days = merged, lastSuccessMillis = nowMillis, lastError = null)
+        val next = state.copy(
+            days = merged,
+            lastSuccessMillis = nowMillis,
+            lastError = null,
+            note = note,
+            failures = 0,
+            failureAlertSent = false,
+        )
         return Applied(next, changes, initialLoad = previous.isEmpty(), noData = current.isEmpty())
     }
 
     fun failure(state: AppState, message: String): AppState =
-        state.copy(lastError = message.take(200))
+        state.copy(lastError = message.take(200), failures = state.failures + 1)
 }
 
 fun manualResultForSuccess(applied: Applied, group: String, atMillis: Long): ManualResult {
     val changes = applied.changes
     return when {
-        applied.noData -> ManualResult(
-            ManualKind.SAME,
-            "The API returned no schedule data for group $group",
-            atMillis,
-            emptyMap(),
-        )
-        changes.isEmpty() -> ManualResult(
-            ManualKind.SAME,
-            "No changes since the previous fetch",
-            atMillis,
-            emptyMap(),
-        )
+        applied.noData -> {
+            val text = "The API returned no schedule data for group $group"
+            ManualResult(ManualKind.SAME, text, atMillis, emptyMap())
+        }
+        changes.isEmpty() -> {
+            ManualResult(ManualKind.SAME, "No changes since the previous fetch", atMillis, emptyMap())
+        }
         applied.initialLoad -> ManualResult(
             ManualKind.CHANGED,
             "Schedule loaded: " + changes.joinToString(", ") { it.day },
@@ -105,7 +135,8 @@ fun manualResultForFailure(
     atMillis: Long,
     zone: ZoneId,
 ): ManualResult {
-    var text = "Fetch failed: ${message.take(120)}"
+    val short = message.take(120)
+    var text = "Fetch failed: $short"
     if (lastSuccessMillis > 0L) {
         val local = Instant.ofEpochMilli(lastSuccessMillis).atZone(zone)
         text += ". Showing data from ${formatMinutes(local.hour * 60 + local.minute)}"
@@ -152,6 +183,9 @@ fun AppState.toJson(): String {
         .put("days", daysJson)
         .put("lastSuccessMillis", lastSuccessMillis)
         .put("lastError", lastError ?: JSONObject.NULL)
+        .put("note", note)
+        .put("failures", failures)
+        .put("failureAlertSent", failureAlertSent)
         .put("manual", manual?.toJson() ?: JSONObject.NULL)
         .toString()
 }
@@ -176,6 +210,9 @@ fun appStateFromJson(text: String?): AppState {
             days = days,
             lastSuccessMillis = root.optLong("lastSuccessMillis", 0L),
             lastError = if (root.isNull("lastError")) null else root.optString("lastError"),
+            note = root.optString("note", ""),
+            failures = root.optInt("failures", 0),
+            failureAlertSent = root.optBoolean("failureAlertSent", false),
             manual = root.optJSONObject("manual")?.let { manualFromJson(it) },
         )
     } catch (e: Exception) {

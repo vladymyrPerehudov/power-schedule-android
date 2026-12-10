@@ -51,17 +51,17 @@ class MainActivity : Activity() {
             textSize = 22f
         }, 0)
 
-        fetchButton = Button(this).apply {
-            text = FETCH_LABEL
-            setOnClickListener { fetch() }
-        }
-        column.addWithMargin(fetchButton, 12)
-
         statusView = TextView(this).apply { textSize = 14f }
         column.addWithMargin(statusView, 8)
 
         scheduleView = TextView(this).apply { textSize = 16f }
         column.addWithMargin(scheduleView, 16)
+
+        fetchButton = Button(this).apply {
+            text = FETCH_LABEL
+            setOnClickListener { fetch() }
+        }
+        column.addWithMargin(fetchButton, 20)
 
         column.addWithMargin(TextView(this).apply {
             text = "Settings"

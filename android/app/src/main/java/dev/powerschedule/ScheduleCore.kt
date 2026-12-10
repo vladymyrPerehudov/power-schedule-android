@@ -1,9 +1,12 @@
 package dev.powerschedule
 
 import java.time.Instant
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeParseException
+import java.time.format.TextStyle
+import java.util.Locale
 
 /**
  * Slot start ("HH:MM") -> raw API state: "0" power on, "1" power off,
@@ -135,28 +138,37 @@ private fun parseInstant(text: String): Instant? =
         }
     }
 
+/** The most recent publish time among [entries] as "yyyy-MM-dd HH:mm" in [zone], or "". */
+fun latestUpdate(entries: Collection<DaySchedule>, zone: ZoneId): String {
+    val latest = entries.mapNotNull { parseInstant(it.published) }.maxOrNull() ?: return ""
+    val local = latest.atZone(zone)
+    return "${local.toLocalDate()} ${pad2(local.hour)}:${pad2(local.minute)}"
+}
+
+/** Heading of a day's block, e.g. "📅 2026-12-10 (Thursday)". */
+fun dayTitle(day: String): String {
+    val date = try {
+        LocalDate.parse(day)
+    } catch (e: DateTimeParseException) {
+        return "\uD83D\uDCC5 $day"
+    }
+    val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+    return "\uD83D\uDCC5 $day ($weekday)"
+}
+
 /**
- * Formats the publish timestamp in [zone] ("" if it cannot be parsed). The time alone is
- * shown when it falls on the schedule's own day; otherwise the date is added (dd.mm).
+ * The text shown to the user: one "Last update" line (the newest publish time of any
+ * day) followed by one block per day, in date order.
  */
-fun formatPublished(published: String, day: String, zone: ZoneId): String {
-    val instant = parseInstant(published) ?: return ""
-    val local = instant.atZone(zone)
-    val time = "${pad2(local.hour)}:${pad2(local.minute)}"
-    if (local.toLocalDate().toString() == day) return time
-    return "${pad2(local.dayOfMonth)}.${pad2(local.monthValue)} $time"
+fun renderDays(days: Map<String, DaySchedule>, zone: ZoneId): String {
+    if (days.isEmpty()) return ""
+    val sorted = days.toSortedMap()
+    val blocks = sorted.entries.joinToString("\n\n") { (day, entry) ->
+        dayTitle(day) + "\n" + formatSchedule(entry.times)
+    }
+    val update = latestUpdate(sorted.values, zone)
+    return if (update.isEmpty()) blocks else "Last update: $update\n\n$blocks"
 }
-
-fun dayHeader(day: String, published: String, zone: ZoneId, kind: String? = null): String {
-    val head = if (kind != null) "$kind: $day" else day
-    val stamp = formatPublished(published, day, zone)
-    return if (stamp.isEmpty()) head else "$head (published $stamp)"
-}
-
-fun changeTitle(change: Change, zone: ZoneId): String =
-    dayHeader(change.day, change.published, zone, change.kind)
-
-fun changeBody(change: Change): String = formatSchedule(change.schedule)
 
 /**
  * Returns a [Change] for every day that is new or visibly different. Days are compared by

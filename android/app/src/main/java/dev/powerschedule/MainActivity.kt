@@ -1,7 +1,12 @@
 package dev.powerschedule
 
 import android.app.Activity
+import android.graphics.Color
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -19,10 +24,12 @@ class MainActivity : Activity() {
     private lateinit var store: Store
     private val executor = Executors.newSingleThreadExecutor()
     private val stampFormat = DateTimeFormatter.ofPattern("dd.MM HH:mm:ss").withZone(KYIV)
+    private val timeFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(KYIV)
 
     private lateinit var fetchButton: Button
     private lateinit var statusView: TextView
     private lateinit var scheduleView: TextView
+    private lateinit var bannerView: TextView
     private lateinit var groupInput: EditText
     private lateinit var debugKeyInput: EditText
     private lateinit var timeInput: EditText
@@ -62,6 +69,14 @@ class MainActivity : Activity() {
             setOnClickListener { fetch() }
         }
         column.addWithMargin(fetchButton, 20)
+
+        // Result of the last fetch: green = changed, grey = no changes, red = failed.
+        bannerView = TextView(this).apply {
+            textSize = 14f
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            visibility = View.GONE
+        }
+        column.addWithMargin(bannerView, 10)
 
         column.addWithMargin(TextView(this).apply {
             text = "Settings"
@@ -132,13 +147,12 @@ class MainActivity : Activity() {
         fetchButton.text = "Fetching..."
         val appContext = applicationContext
         executor.execute {
-            val error = Fetcher.run(Store(appContext))
+            Fetcher.run(Store(appContext))
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 fetchButton.isEnabled = true
                 fetchButton.text = FETCH_LABEL
                 render()
-                toast(if (error == null) "Schedule updated" else "Fetch failed")
             }
         }
     }
@@ -147,24 +161,59 @@ class MainActivity : Activity() {
         val state = store.loadState()
         val today = LocalDate.now(KYIV).toString()
         val days = state.days.filterKeys { it >= today }
+        val marks = state.manual?.marks ?: emptyMap()
 
         scheduleView.text = if (days.isEmpty()) {
             "No schedule yet. Tap \"$FETCH_LABEL\"."
         } else {
-            renderDays(days, KYIV)
+            withMarkStyles(renderDays(days, KYIV, marks))
         }
 
-        val lines = ArrayList<String>()
-        lines.add(
-            if (state.lastSuccessMillis == 0L) {
-                "Last fetch: never"
-            } else {
-                "Last fetch: " + stampFormat.format(Instant.ofEpochMilli(state.lastSuccessMillis))
-            },
-        )
-        if (state.note.isNotEmpty()) lines.add(state.note)
-        state.lastError?.let { lines.add("Last error: $it") }
-        statusView.text = lines.joinToString("\n")
+        statusView.text = if (state.lastSuccessMillis == 0L) {
+            "Last fetch: never"
+        } else {
+            "Last fetch: " + stampFormat.format(Instant.ofEpochMilli(state.lastSuccessMillis))
+        }
+
+        renderBanner(state.manual)
+    }
+
+    private fun renderBanner(manual: ManualResult?) {
+        if (manual == null) {
+            bannerView.visibility = View.GONE
+            return
+        }
+        val colors = when (manual.kind) {
+            ManualKind.CHANGED -> Pair("#1F3A24", "#9BD8A6")
+            ManualKind.SAME -> Pair("#2D2D2D", "#C8C8C8")
+            ManualKind.ERROR -> Pair("#3D2220", "#F2A9A3")
+        }
+        val time = timeFormat.format(Instant.ofEpochMilli(manual.atMillis))
+        bannerView.text = "${manual.text} ($time)"
+        bannerView.setBackgroundColor(Color.parseColor(colors.first))
+        bannerView.setTextColor(Color.parseColor(colors.second))
+        bannerView.visibility = View.VISIBLE
+    }
+
+    /** Turns the NEW / UPDATED tags in [text] into small coloured labels. */
+    private fun withMarkStyles(text: String): CharSequence {
+        val spannable = SpannableString(text)
+        for ((tag, colors) in MARK_STYLES) {
+            var from = text.indexOf(tag)
+            while (from >= 0) {
+                val to = from + tag.length
+                spannable.setSpan(
+                    BackgroundColorSpan(Color.parseColor(colors.first)),
+                    from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+                spannable.setSpan(
+                    ForegroundColorSpan(Color.parseColor(colors.second)),
+                    from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+                from = text.indexOf(tag, to)
+            }
+        }
+        return spannable
     }
 
     private fun toast(message: String) {
@@ -173,5 +222,11 @@ class MainActivity : Activity() {
 
     private companion object {
         const val FETCH_LABEL = "Fetch now"
+
+        // Tags as produced by renderDays: the label wrapped in non-breaking spaces.
+        val MARK_STYLES = listOf(
+            "\u00A0NEW\u00A0" to Pair("#1F3A24", "#9BD8A6"),
+            "\u00A0UPDATED\u00A0" to Pair("#3A331A", "#E6C86E"),
+        )
     }
 }

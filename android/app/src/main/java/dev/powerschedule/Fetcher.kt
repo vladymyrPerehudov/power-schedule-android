@@ -33,15 +33,18 @@ object Fetcher {
 
         var next: AppState
         var manualResult: ManualResult? = null
+        var failureMessage: String? = null
         if (applied != null) {
             next = applied.state
             if (manual) manualResult = manualResultForSuccess(applied, config.group, now)
         } else {
             val message = describe(attempt.exceptionOrNull())
+            failureMessage = message
             next = Refresh.failure(state, message)
             if (manual) manualResult = manualResultForFailure(message, state.lastSuccessMillis, now, KYIV)
         }
         if (manualResult != null) next = next.copy(manual = manualResult)
+        if (!manual) next = next.copy(lastAutoMillis = now, lastAutoError = failureMessage)
         if (!manual) next = notifyIfNeeded(appContext, config, state, applied, next)
 
         store.saveState(next)

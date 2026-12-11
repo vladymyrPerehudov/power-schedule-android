@@ -22,7 +22,7 @@ class PollReceiver : BroadcastReceiver() {
         val pending = goAsync()
         val wakeLock = appContext.getSystemService(PowerManager::class.java)!!
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "powerschedule:poll")
-        wakeLock.acquire(60_000L)
+        wakeLock.acquire(90_000L)
         Thread {
             try {
                 Fetcher.run(appContext, manual = false)

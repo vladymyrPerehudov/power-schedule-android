@@ -3,10 +3,13 @@ package dev.powerschedule
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
@@ -34,8 +37,19 @@ class MainActivity : Activity() {
     private val stampFormat = DateTimeFormatter.ofPattern("dd.MM HH:mm:ss").withZone(KYIV)
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(KYIV)
 
+    // Re-draws the screen while it is open, so the fetch times stay current.
+    private val handler = Handler(Looper.getMainLooper())
+    private val refreshTask = object : Runnable {
+        override fun run() {
+            render()
+            handler.postDelayed(this, REFRESH_MS)
+        }
+    }
+    private var updatingUi = false
+
     private lateinit var fetchButton: Button
     private lateinit var statusView: TextView
+    private lateinit var autoSummaryView: TextView
     private lateinit var scheduleView: TextView
     private lateinit var bannerView: TextView
     private lateinit var autoSwitch: Switch
@@ -66,7 +80,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        render()
+        handler.removeCallbacks(refreshTask)
+        handler.post(refreshTask)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(refreshTask)
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -96,9 +116,6 @@ class MainActivity : Activity() {
             textSize = 22f
         }, 0)
 
-        statusView = TextView(this).apply { textSize = 14f }
-        column.addWithMargin(statusView, 8)
-
         scheduleView = TextView(this).apply { textSize = 16f }
         column.addWithMargin(scheduleView, 16)
 
@@ -115,8 +132,21 @@ class MainActivity : Activity() {
         }
         column.addWithMargin(bannerView, 10)
 
+        statusView = TextView(this).apply { textSize = 14f }
+        column.addWithMargin(statusView, 12)
+        autoSummaryView = TextView(this).apply { textSize = 14f }
+        column.addWithMargin(autoSummaryView, 2)
+
         column.addWithMargin(heading("Settings"), 32)
-        autoSwitch = Switch(this).apply { text = "Auto check" }
+        autoSwitch = Switch(this).apply {
+            text = "Auto check"
+            val checked = intArrayOf(android.R.attr.state_checked)
+            val states = arrayOf(checked, intArrayOf())
+            thumbTintList = ColorStateList(states, intArrayOf(Color.parseColor(GREEN), Color.parseColor(GREY)))
+            trackTintList = ColorStateList(states, intArrayOf(Color.parseColor(GREEN_TRACK), Color.parseColor(GREY_TRACK)))
+            setTextColor(ColorStateList(states, intArrayOf(Color.parseColor(GREEN), Color.parseColor(GREY))))
+            setOnCheckedChangeListener { _, isOn -> if (!updatingUi) applyAutoToggle(isOn) }
+        }
         column.addWithMargin(autoSwitch, 8)
         intervalInput = addInput(column, "Check interval, minutes (1-120)", numeric = true)
         startInput = addInput(column, "Active from, HH:MM (Kyiv time)")
@@ -188,13 +218,22 @@ class MainActivity : Activity() {
 
     private fun loadSettingsIntoInputs() {
         val config = store.loadConfig()
+        updatingUi = true
         autoSwitch.isChecked = config.autoEnabled
+        updatingUi = false
         intervalInput.setText(config.intervalMinutes.toString())
         startInput.setText(config.activeStart)
         endInput.setText(config.activeEnd)
         groupInput.setText(config.group)
         debugKeyInput.setText(config.debugKey)
         timeInput.setText(config.timeParam)
+    }
+
+    /** The Auto check switch takes effect at once; the other settings need "Save settings". */
+    private fun applyAutoToggle(enabled: Boolean) {
+        store.saveConfig(store.loadConfig().copy(autoEnabled = enabled))
+        Scheduler.scheduleNext(this)
+        render()
     }
 
     private fun saveSettings() {
@@ -297,20 +336,24 @@ class MainActivity : Activity() {
             withMarkStyles(renderDays(days, KYIV, marks))
         }
 
-        val lines = ArrayList<String>()
-        lines.add(
-            if (state.lastSuccessMillis == 0L) {
-                "Last fetch: never"
-            } else {
-                "Last fetch: " + stampFormat.format(Instant.ofEpochMilli(state.lastSuccessMillis))
-            },
-        )
-        state.lastError?.let { lines.add("Last error: $it") }
-        lines.add(autoCheckSummary(config))
-        statusView.text = lines.joinToString("\n")
+        statusView.text = listOf(manualFetchLine(state), autoFetchLine(state)).joinToString("\n")
+        autoSummaryView.text = autoCheckSummary(config)
+        autoSummaryView.setTextColor(Color.parseColor(if (config.autoEnabled) GREEN else GREY))
 
         renderBanner(state.manual)
         renderPermissions()
+    }
+
+    private fun manualFetchLine(state: AppState): String {
+        val manual = state.manual ?: return "Last manual fetch: never"
+        val failed = if (manual.kind == ManualKind.ERROR) " (failed)" else ""
+        return "Last manual fetch: " + stampFormat.format(Instant.ofEpochMilli(manual.atMillis)) + failed
+    }
+
+    private fun autoFetchLine(state: AppState): String {
+        if (state.lastAutoMillis == 0L) return "Last auto fetch: never"
+        val failed = state.lastAutoError?.let { " (failed: $it)" } ?: ""
+        return "Last auto fetch: " + stampFormat.format(Instant.ofEpochMilli(state.lastAutoMillis)) + failed
     }
 
     private fun autoCheckSummary(config: AppConfig): String {
@@ -383,6 +426,11 @@ class MainActivity : Activity() {
     private companion object {
         const val FETCH_LABEL = "Fetch now"
         const val REQUEST_NOTIFICATIONS = 1
+        const val REFRESH_MS = 5_000L
+        const val GREEN = "#3FAE4A"
+        const val GREY = "#9E9E9E"
+        const val GREEN_TRACK = "#2E6B36"
+        const val GREY_TRACK = "#4A4A4A"
 
         // Tags as produced by renderDays: the label wrapped in non-breaking spaces.
         val MARK_STYLES = listOf(

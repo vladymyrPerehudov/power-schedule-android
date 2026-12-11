@@ -1,9 +1,9 @@
 package dev.powerschedule
 
-import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
-import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
 import java.time.format.TextStyle
 import java.util.Locale
@@ -127,32 +127,34 @@ fun formatSchedule(schedule: Schedule): String {
     return blocks.joinToString("\n") { formatBlock(it) }
 }
 
-private fun parseInstant(text: String): Instant? =
+/**
+ * Parses a publish timestamp such as "2026-12-09T21:19:51Z" as local (Kyiv) wall-clock
+ * time. The API marks these values with "Z", but they are already local time: read as
+ * UTC they come out two hours late, even later than the moment they were fetched.
+ */
+private fun parsePublished(text: String): LocalDateTime? =
     try {
-        Instant.parse(text)
+        OffsetDateTime.parse(text).toLocalDateTime()
     } catch (e: DateTimeParseException) {
         try {
-            OffsetDateTime.parse(text).toInstant()
+            LocalDateTime.parse(text)
         } catch (e2: DateTimeParseException) {
             null
         }
     }
 
-private fun formatLocal(instant: Instant, zone: ZoneId): String {
-    val local = instant.atZone(zone)
-    return "${local.toLocalDate()} ${pad2(local.hour)}:${pad2(local.minute)}"
-}
+private fun formatLocal(time: LocalDateTime): String =
+    "${time.toLocalDate()} ${pad2(time.hour)}:${pad2(time.minute)}"
 
-/** A publish timestamp as "yyyy-MM-dd HH:mm" in [zone], or "" if it cannot be parsed. */
-fun formatTimestamp(published: String, zone: ZoneId): String {
-    val instant = parseInstant(published) ?: return ""
-    return formatLocal(instant, zone)
-}
+/** A publish timestamp as "yyyy-MM-dd HH:mm", or "" if it cannot be parsed. */
+fun formatTimestamp(published: String): String =
+    parsePublished(published)?.let { formatLocal(it) } ?: ""
 
-/** The most recent publish time among [entries] as "yyyy-MM-dd HH:mm" in [zone], or "". */
-fun latestUpdate(entries: Collection<DaySchedule>, zone: ZoneId): String {
-    val latest = entries.mapNotNull { parseInstant(it.published) }.maxOrNull() ?: return ""
-    return formatLocal(latest, zone)
+/** The most recent publish time among [entries] as "yyyy-MM-dd HH:mm", or "". */
+fun latestUpdate(entries: Collection<DaySchedule>): String {
+    val latest = entries.mapNotNull { parsePublished(it.published) }
+        .maxByOrNull { it.toEpochSecond(ZoneOffset.UTC) } ?: return ""
+    return formatLocal(latest)
 }
 
 /** A day with its weekday, e.g. "2026-12-10 (Thursday)". */
@@ -176,7 +178,6 @@ fun dayTitle(day: String): String = "\uD83D\uDCC5 ${dayLabel(day)}"
  */
 fun renderDays(
     days: Map<String, DaySchedule>,
-    zone: ZoneId,
     marks: Map<String, String> = emptyMap(),
 ): String {
     if (days.isEmpty()) return ""
@@ -185,7 +186,7 @@ fun renderDays(
         val tag = marks[day]?.let { "  \u00A0$it\u00A0" } ?: ""
         dayTitle(day) + tag + "\n" + formatSchedule(entry.times)
     }
-    val update = latestUpdate(sorted.values, zone)
+    val update = latestUpdate(sorted.values)
     return if (update.isEmpty()) blocks else "Last update: $update\n\n$blocks"
 }
 

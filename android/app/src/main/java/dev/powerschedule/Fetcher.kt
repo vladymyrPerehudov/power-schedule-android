@@ -10,26 +10,50 @@ val KYIV: ZoneId = ZoneId.of("Europe/Kiev")
 
 private const val TAG = "Fetcher"
 
+/** Pauses before the 2nd and 3rd try of a background request that failed on the network. */
+private val RETRY_DELAYS_MS = listOf(5_000L, 15_000L)
+
+/** No retry starts later than this after the first try, so a check always ends within about a minute. */
+private const val RETRY_BUDGET_MS = 45_000L
+
 object Fetcher {
     private val lock = Any()
 
     /**
      * Fetches the schedules and saves the result. A background run (manual = false)
-     * also posts notifications; a manual run returns what to tell the user instead.
+     * also posts notifications and retries a failed network request; a manual run returns
+     * what to tell the user instead.
      */
-    fun run(context: Context, manual: Boolean): ManualResult? = synchronized(lock) {
+    fun run(context: Context, manual: Boolean): ManualResult? {
         val appContext = context.applicationContext
         val store = Store(appContext)
         val config = store.loadConfig()
-        val state = store.loadState()
-        val now = System.currentTimeMillis()
         val today = LocalDate.now(KYIV)
 
-        val attempt = runCatching {
-            val current = parseSchedules(ToeApi.fetch(config, today), config.group)
-            Refresh.success(state, current, config.group, today, now)
+        // The network part runs outside the lock, so a retry pause never blocks a manual fetch.
+        val fetched = withRetry(
+            delaysMs = if (manual) emptyList() else RETRY_DELAYS_MS,
+            budgetMs = RETRY_BUDGET_MS,
+            onRetry = { delay, error ->
+                Log.w(TAG, "Network error, retrying in ${delay / 1000} s: $error")
+            },
+        ) {
+            parseSchedules(ToeApi.fetch(config, today), config.group)
         }
-        val applied = attempt.getOrNull()
+        return synchronized(lock) { save(appContext, store, config, today, fetched, manual) }
+    }
+
+    private fun save(
+        appContext: Context,
+        store: Store,
+        config: AppConfig,
+        today: LocalDate,
+        fetched: Result<Map<String, DaySchedule>>,
+        manual: Boolean,
+    ): ManualResult? {
+        val state = store.loadState()
+        val now = System.currentTimeMillis()
+        val applied = fetched.getOrNull()?.let { Refresh.success(state, it, config.group, today, now) }
 
         var next: AppState
         var manualResult: ManualResult? = null
@@ -38,7 +62,7 @@ object Fetcher {
             next = applied.state
             if (manual) manualResult = manualResultForSuccess(applied, config.group, now)
         } else {
-            val message = describe(attempt.exceptionOrNull())
+            val message = describe(fetched.exceptionOrNull())
             failureMessage = message
             next = Refresh.failure(state, message)
             if (manual) manualResult = manualResultForFailure(message, state.lastSuccessMillis, now, KYIV)
@@ -48,7 +72,7 @@ object Fetcher {
         if (!manual) next = notifyIfNeeded(appContext, config, state, applied, next)
 
         store.saveState(next)
-        manualResult
+        return manualResult
     }
 
     private fun notifyIfNeeded(

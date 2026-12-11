@@ -49,7 +49,7 @@ object Notifier {
         for (change in changes) {
             val title = (if (change.kind == "New") "New schedule: " else "Schedule updated: ") +
                 dayLabel(change.day)
-            val published = formatTimestamp(change.published, KYIV)
+            val published = formatTimestamp(change.published)
             val body = formatSchedule(change.schedule) +
                 (if (published.isEmpty()) "" else "\nPublished: $published")
             val summary = buildBlocks(change.schedule).firstOrNull { it.kind == Kind.OFF }

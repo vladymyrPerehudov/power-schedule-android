@@ -52,6 +52,9 @@ data class AppState(
     val note: String = "",
     val failures: Int = 0,
     val failureAlertSent: Boolean = false,
+    /** The last automatic (background) check: when it ran and the error if it failed. */
+    val lastAutoMillis: Long = 0L,
+    val lastAutoError: String? = null,
     val manual: ManualResult? = null,
 )
 
@@ -186,6 +189,8 @@ fun AppState.toJson(): String {
         .put("note", note)
         .put("failures", failures)
         .put("failureAlertSent", failureAlertSent)
+        .put("lastAutoMillis", lastAutoMillis)
+        .put("lastAutoError", lastAutoError ?: JSONObject.NULL)
         .put("manual", manual?.toJson() ?: JSONObject.NULL)
         .toString()
 }
@@ -213,6 +218,8 @@ fun appStateFromJson(text: String?): AppState {
             note = root.optString("note", ""),
             failures = root.optInt("failures", 0),
             failureAlertSent = root.optBoolean("failureAlertSent", false),
+            lastAutoMillis = root.optLong("lastAutoMillis", 0L),
+            lastAutoError = if (root.isNull("lastAutoError")) null else root.optString("lastAutoError"),
             manual = root.optJSONObject("manual")?.let { manualFromJson(it) },
         )
     } catch (e: Exception) {

@@ -333,7 +333,7 @@ class MainActivity : Activity() {
         scheduleView.text = if (days.isEmpty()) {
             "No schedule yet. Tap \"$FETCH_LABEL\"."
         } else {
-            withMarkStyles(renderDays(days, KYIV, marks))
+            withMarkStyles(renderDays(days, marks))
         }
 
         statusView.text = listOf(manualFetchLine(state), autoFetchLine(state)).joinToString("\n")

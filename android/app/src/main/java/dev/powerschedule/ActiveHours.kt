@@ -1,5 +1,6 @@
 package dev.powerschedule
 
+import java.time.LocalDate
 import java.time.ZonedDateTime
 
 /** Daily window, in minutes since midnight, during which automatic checks run. */
@@ -35,12 +36,55 @@ fun activeWindowOf(start: String, end: String): ActiveWindow? {
 
 fun minuteOfDay(time: ZonedDateTime): Int = time.hour * 60 + time.minute
 
+/** Interval used instead of the configured one while a change is most likely. */
+const val FAST_INTERVAL_MINUTES = 5
+
+/** How long before the end of an outage the fast interval starts. */
+const val FAST_TAIL_MINUTES = 30
+
+/** A span of the day, in minutes since midnight, from [from] (included) to [to] (excluded). */
+data class FastZone(val from: Int, val to: Int) {
+    fun contains(minuteOfDay: Int): Boolean = minuteOfDay >= from && minuteOfDay < to
+}
+
+/**
+ * The spans of a day in which the schedule tends to change: for each outage, the grey zone
+ * before it and its last [FAST_TAIL_MINUTES]. The grey zone after an outage is not included.
+ */
+fun fastZonesOf(schedule: Schedule): List<FastZone> {
+    val zones = ArrayList<FastZone>()
+    for (block in buildBlocks(schedule)) {
+        if (block.kind != Kind.OFF) continue
+        block.before?.let { zones.add(FastZone(it, block.start)) }
+        zones.add(FastZone(maxOf(block.start, block.end - FAST_TAIL_MINUTES), block.end))
+    }
+    return zones
+}
+
+/** The fast zones of [day] in the saved state; empty when that day has no saved schedule. */
+fun fastZonesFor(state: AppState, day: LocalDate): List<FastZone> =
+    state.days[day.toString()]?.times?.let { fastZonesOf(it) } ?: emptyList()
+
 /**
  * When the next automatic check should run: [intervalMinutes] after [now], or, if that
- * falls outside [window], at the next start of the window.
+ * falls outside [window], at the next start of the window. Inside one of [fastZones] the
+ * interval is at most [FAST_INTERVAL_MINUTES], and a check never skips over the start of
+ * the next zone of the same day.
  */
-fun nextCheckAt(now: ZonedDateTime, intervalMinutes: Int, window: ActiveWindow?): ZonedDateTime {
-    val candidate = now.plusMinutes(intervalMinutes.toLong())
+fun nextCheckAt(
+    now: ZonedDateTime,
+    intervalMinutes: Int,
+    window: ActiveWindow?,
+    fastZones: List<FastZone> = emptyList(),
+): ZonedDateTime {
+    val nowMinute = minuteOfDay(now)
+    val inFastZone = fastZones.any { it.contains(nowMinute) }
+    val step = if (inFastZone) minOf(intervalMinutes, FAST_INTERVAL_MINUTES) else intervalMinutes
+    var candidate = now.plusMinutes(step.toLong())
+    for (zone in fastZones) {
+        val zoneStart = now.toLocalDate().atTime(zone.from / 60, zone.from % 60).atZone(now.zone)
+        if (zoneStart.isAfter(now) && zoneStart.isBefore(candidate)) candidate = zoneStart
+    }
     if (window == null) return candidate
     val minute = minuteOfDay(candidate)
     if (window.contains(minute)) return candidate

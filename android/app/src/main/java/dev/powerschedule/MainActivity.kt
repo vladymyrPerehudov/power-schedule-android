@@ -28,6 +28,7 @@ import android.widget.TextView
 import android.widget.Toast
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
 
@@ -36,6 +37,7 @@ class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private val stampFormat = DateTimeFormatter.ofPattern("dd.MM HH:mm:ss").withZone(KYIV)
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(KYIV)
+    private val clockFormat = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(KYIV)
 
     // Re-draws the screen while it is open, so the fetch times stay current.
     private val handler = Handler(Looper.getMainLooper())
@@ -50,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var fetchButton: Button
     private lateinit var statusView: TextView
     private lateinit var autoSummaryView: TextView
+    private lateinit var nextAutoView: TextView
     private lateinit var scheduleView: TextView
     private lateinit var bannerView: TextView
     private lateinit var autoSwitch: Switch
@@ -136,6 +139,8 @@ class MainActivity : Activity() {
         column.addWithMargin(statusView, 12)
         autoSummaryView = TextView(this).apply { textSize = 14f }
         column.addWithMargin(autoSummaryView, 2)
+        nextAutoView = TextView(this).apply { textSize = 14f }
+        column.addWithMargin(nextAutoView, 2)
 
         column.addWithMargin(heading("Settings"), 32)
         autoSwitch = Switch(this).apply {
@@ -339,6 +344,10 @@ class MainActivity : Activity() {
         statusView.text = listOf(manualFetchLine(state), autoFetchLine(state)).joinToString("\n")
         autoSummaryView.text = autoCheckSummary(config)
         autoSummaryView.setTextColor(Color.parseColor(if (config.autoEnabled) GREEN else GREY))
+        val nextAuto = nextAutoCheckLine(state, config)
+        nextAutoView.text = nextAuto.orEmpty()
+        nextAutoView.setTextColor(Color.parseColor(GREEN))
+        nextAutoView.visibility = if (nextAuto == null) View.GONE else View.VISIBLE
 
         renderBanner(state.manual)
         renderPermissions()
@@ -365,6 +374,24 @@ class MainActivity : Activity() {
             "${formatMinutes(window.startMinute)}-${formatMinutes(window.endMinute)} (Kyiv time)"
         }
         return "Auto check: every ${config.intervalMinutes} min, $hours"
+    }
+
+    /**
+     * Estimated time of the next automatic check: the last one plus the interval, moved to the
+     * start of the active window if it falls outside it. Null when automatic checks are off.
+     */
+    private fun nextAutoCheckLine(state: AppState, config: AppConfig): String? {
+        if (!config.autoEnabled) return null
+        val now = ZonedDateTime.now(KYIV)
+        val window = config.activeWindow()
+        val base = if (state.lastAutoMillis == 0L) now else Instant.ofEpochMilli(state.lastAutoMillis).atZone(KYIV)
+        var next = nextCheckAt(base, config.intervalMinutes, window, fastZonesFor(state, base.toLocalDate()))
+        // The estimate is already in the past (late alarm or changed settings): count from now.
+        if (next.isBefore(now)) {
+            next = nextCheckAt(now, config.intervalMinutes, window, fastZonesFor(state, now.toLocalDate()))
+        }
+        val format = if (next.toLocalDate() == now.toLocalDate()) clockFormat else stampFormat
+        return "Next auto check: " + format.format(next) + " (Kyiv time)"
     }
 
     private fun renderBanner(manual: ManualResult?) {

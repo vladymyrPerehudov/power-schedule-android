@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
 
 /** The zone the schedules are published in. "Europe/Kiev" works on every Android version. */
 val KYIV: ZoneId = ZoneId.of("Europe/Kiev")
@@ -70,6 +71,7 @@ object Fetcher {
         if (manualResult != null) next = next.copy(manual = manualResult)
         if (!manual) next = next.copy(lastAutoMillis = now, lastAutoError = failureMessage)
         if (!manual) next = notifyIfNeeded(appContext, config, state, applied, next)
+        if (!manual) next = remindIfNeeded(appContext, config, next)
 
         store.saveState(next)
         return manualResult
@@ -101,6 +103,29 @@ object Fetcher {
             Log.e(TAG, "Could not post a notification", e)
         }
         return next
+    }
+
+    /**
+     * Announces outages that start within the reminder time. It runs after every background
+     * check, also a failed one, because the last saved schedule is still the best knowledge.
+     */
+    private fun remindIfNeeded(context: Context, config: AppConfig, state: AppState): AppState {
+        val now = ZonedDateTime.now(KYIV)
+        val todayIso = now.toLocalDate().toString()
+        // Keys of past days are no longer needed.
+        var reminded = state.reminded.filter { it.substringBefore(' ') >= todayIso }.toSet()
+        if (config.reminderMinutes > 0 && Notifier.canNotify(context)) {
+            val due = dueReminders(state.copy(reminded = reminded), now, config.reminderMinutes, config.activeWindow())
+            for (reminder in due) {
+                try {
+                    Notifier.notifyOutageSoon(context, reminder.key, reminder.minutesLeft, reminder.start, reminder.end)
+                    reminded = reminded + reminder.key
+                } catch (e: Exception) {
+                    Log.e(TAG, "Could not post a reminder", e)
+                }
+            }
+        }
+        return if (reminded == state.reminded) state else state.copy(reminded = reminded)
     }
 
     private fun describe(error: Throwable?): String = when (error) {

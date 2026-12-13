@@ -18,6 +18,8 @@ class Store(context: Context) {
         // missing key falls back to the default.
         activeStart = prefs.getString(KEY_ACTIVE_START, DEFAULT_ACTIVE_START) ?: DEFAULT_ACTIVE_START,
         activeEnd = prefs.getString(KEY_ACTIVE_END, DEFAULT_ACTIVE_END) ?: DEFAULT_ACTIVE_END,
+        reminderMinutes = prefs.getInt(KEY_REMINDER, DEFAULT_REMINDER_MINUTES)
+            .coerceIn(MIN_REMINDER_MINUTES, MAX_REMINDER_MINUTES),
     )
 
     fun saveConfig(config: AppConfig) {
@@ -29,6 +31,7 @@ class Store(context: Context) {
             .putInt(KEY_INTERVAL, config.intervalMinutes)
             .putString(KEY_ACTIVE_START, config.activeStart)
             .putString(KEY_ACTIVE_END, config.activeEnd)
+            .putInt(KEY_REMINDER, config.reminderMinutes)
             .commit()
     }
 
@@ -47,6 +50,7 @@ class Store(context: Context) {
         const val KEY_INTERVAL = "interval_minutes"
         const val KEY_ACTIVE_START = "active_start"
         const val KEY_ACTIVE_END = "active_end"
+        const val KEY_REMINDER = "reminder_minutes"
         const val KEY_STATE = "state"
     }
 }

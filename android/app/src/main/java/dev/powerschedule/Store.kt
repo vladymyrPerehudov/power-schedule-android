@@ -1,104 +1,56 @@
 package dev.powerschedule
 
-import android.Manifest
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 
-/** Posts the push notifications of the background checks. */
-object Notifier {
-    private const val CHANNEL_SCHEDULE = "schedule_changes"
-    private const val CHANNEL_PROBLEMS = "monitor_problems"
-    private const val ID_FAILURE = 1
+/** Persists the settings and the last fetched schedules in SharedPreferences. */
+class Store(context: Context) {
+    private val prefs =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private fun manager(context: Context): NotificationManager =
-        context.getSystemService(NotificationManager::class.java)!!
+    fun loadConfig(): AppConfig = AppConfig(
+        group = prefs.getString(KEY_GROUP, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_GROUP,
+        debugKey = prefs.getString(KEY_DEBUG_KEY, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_DEBUG_KEY,
+        timeParam = prefs.getString(KEY_TIME_PARAM, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_TIME_PARAM,
+        autoEnabled = prefs.getBoolean(KEY_AUTO_ENABLED, true),
+        intervalMinutes = prefs.getInt(KEY_INTERVAL, DEFAULT_INTERVAL_MINUTES)
+            .coerceIn(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES),
+        // An empty value is a valid choice here (check around the clock), so only a
+        // missing key falls back to the default.
+        activeStart = prefs.getString(KEY_ACTIVE_START, DEFAULT_ACTIVE_START) ?: DEFAULT_ACTIVE_START,
+        activeEnd = prefs.getString(KEY_ACTIVE_END, DEFAULT_ACTIVE_END) ?: DEFAULT_ACTIVE_END,
+        reminderMinutes = prefs.getInt(KEY_REMINDER, DEFAULT_REMINDER_MINUTES)
+            .coerceIn(MIN_REMINDER_MINUTES, MAX_REMINDER_MINUTES),
+    )
 
-    fun ensureChannels(context: Context) {
-        val manager = manager(context)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_SCHEDULE, "Schedule changes", NotificationManager.IMPORTANCE_HIGH),
-        )
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_PROBLEMS, "Monitor problems", NotificationManager.IMPORTANCE_LOW),
-        )
+    fun saveConfig(config: AppConfig) {
+        prefs.edit()
+            .putString(KEY_GROUP, config.group)
+            .putString(KEY_DEBUG_KEY, config.debugKey)
+            .putString(KEY_TIME_PARAM, config.timeParam)
+            .putBoolean(KEY_AUTO_ENABLED, config.autoEnabled)
+            .putInt(KEY_INTERVAL, config.intervalMinutes)
+            .putString(KEY_ACTIVE_START, config.activeStart)
+            .putString(KEY_ACTIVE_END, config.activeEnd)
+            .putInt(KEY_REMINDER, config.reminderMinutes)
+            .commit()
     }
 
-    fun canNotify(context: Context): Boolean =
-        Build.VERSION.SDK_INT < 33 ||
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
+    fun loadState(): AppState = appStateFromJson(prefs.getString(KEY_STATE, null))
 
-    private fun openAppIntent(context: Context): PendingIntent =
-        PendingIntent.getActivity(
-            context,
-            0,
-            Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )!!
-
-    /** One notification per changed day; a newer change of the same day replaces the old one. */
-    fun notifyChanges(context: Context, changes: List<Change>) {
-        ensureChannels(context)
-        val manager = manager(context)
-        for (change in changes) {
-            val title = (if (change.kind == "New") "New schedule: " else "Schedule updated: ") +
-                dayLabel(change.day)
-            val published = formatTimestamp(change.published)
-            val body = formatSchedule(change.schedule) +
-                (if (published.isEmpty()) "" else "\nPublished: $published")
-            val summary = buildBlocks(change.schedule).firstOrNull { it.kind == Kind.OFF }
-                ?.let { formatBlock(it) }
-                ?: formatSchedule(change.schedule).lines().first()
-            val notification = Notification.Builder(context, CHANNEL_SCHEDULE)
-                .setSmallIcon(R.drawable.ic_stat_power)
-                .setContentTitle(title)
-                .setContentText(summary)
-                .setStyle(Notification.BigTextStyle().bigText(body))
-                .setContentIntent(openAppIntent(context))
-                .setAutoCancel(true)
-                .build()
-            manager.notify(notificationId(change.day), notification)
-        }
+    fun saveState(state: AppState) {
+        prefs.edit().putString(KEY_STATE, state.toJson()).commit()
     }
 
-    /** One reminder per outage, announcing that it starts in [minutesLeft] minutes. */
-    fun notifyOutageSoon(context: Context, key: String, minutesLeft: Int, start: Int, end: Int) {
-        ensureChannels(context)
-        val range = "${formatMinutes(start)}-${formatMinutes(end)}"
-        val notification = Notification.Builder(context, CHANNEL_SCHEDULE)
-            .setSmallIcon(R.drawable.ic_stat_power)
-            .setContentTitle("Power outage in $minutesLeft min")
-            .setContentText(range)
-            .setContentIntent(openAppIntent(context))
-            .setAutoCancel(true)
-            .build()
-        manager(context).notify(key.hashCode(), notification)
+    private companion object {
+        const val PREFS_NAME = "power_schedule"
+        const val KEY_GROUP = "group"
+        const val KEY_DEBUG_KEY = "debug_key"
+        const val KEY_TIME_PARAM = "time_param"
+        const val KEY_AUTO_ENABLED = "auto_enabled"
+        const val KEY_INTERVAL = "interval_minutes"
+        const val KEY_ACTIVE_START = "active_start"
+        const val KEY_ACTIVE_END = "active_end"
+        const val KEY_REMINDER = "reminder_minutes"
+        const val KEY_STATE = "state"
     }
-
-    fun notifyFailure(context: Context, message: String) {
-        ensureChannels(context)
-        val notification = Notification.Builder(context, CHANNEL_PROBLEMS)
-            .setSmallIcon(R.drawable.ic_stat_power)
-            .setContentTitle("Power schedule checks are failing")
-            .setContentText(message)
-            .setStyle(Notification.BigTextStyle().bigText(message))
-            .setContentIntent(openAppIntent(context))
-            .setAutoCancel(true)
-            .build()
-        manager(context).notify(ID_FAILURE, notification)
-    }
-
-    fun clearFailure(context: Context) {
-        manager(context).cancel(ID_FAILURE)
-    }
-
-    /** "2026-12-10" -> 20261210, so each day keeps its own notification slot. */
-    private fun notificationId(day: String): Int =
-        day.replace("-", "").toIntOrNull() ?: day.hashCode()
 }

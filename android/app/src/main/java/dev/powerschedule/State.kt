@@ -1,5 +1,6 @@
 package dev.powerschedule
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
@@ -13,6 +14,9 @@ const val MIN_INTERVAL_MINUTES = 1
 const val MAX_INTERVAL_MINUTES = 120
 const val DEFAULT_ACTIVE_START = "09:30"
 const val DEFAULT_ACTIVE_END = "00:20"
+const val DEFAULT_REMINDER_MINUTES = 20
+const val MIN_REMINDER_MINUTES = 0
+const val MAX_REMINDER_MINUTES = 120
 
 /** How long checks must keep failing before the user is warned. */
 const val FAILURE_ALERT_WINDOW_MINUTES = 30
@@ -25,6 +29,8 @@ data class AppConfig(
     val intervalMinutes: Int = DEFAULT_INTERVAL_MINUTES,
     val activeStart: String = DEFAULT_ACTIVE_START,
     val activeEnd: String = DEFAULT_ACTIVE_END,
+    /** Minutes before an outage to remind about it; 0 turns the reminder off. */
+    val reminderMinutes: Int = DEFAULT_REMINDER_MINUTES,
 ) {
     /** The daily window for automatic checks, or null to check around the clock. */
     fun activeWindow(): ActiveWindow? = activeWindowOf(activeStart, activeEnd)
@@ -56,6 +62,8 @@ data class AppState(
     val lastAutoMillis: Long = 0L,
     val lastAutoError: String? = null,
     val manual: ManualResult? = null,
+    /** Outages already announced by a reminder, as "yyyy-MM-dd HH:mm" of their start. */
+    val reminded: Set<String> = emptySet(),
 )
 
 /** The result of applying a successful fetch to the saved state. */
@@ -192,6 +200,7 @@ fun AppState.toJson(): String {
         .put("lastAutoMillis", lastAutoMillis)
         .put("lastAutoError", lastAutoError ?: JSONObject.NULL)
         .put("manual", manual?.toJson() ?: JSONObject.NULL)
+        .put("reminded", JSONArray(reminded.toList()))
         .toString()
 }
 
@@ -221,6 +230,9 @@ fun appStateFromJson(text: String?): AppState {
             lastAutoMillis = root.optLong("lastAutoMillis", 0L),
             lastAutoError = if (root.isNull("lastAutoError")) null else root.optString("lastAutoError"),
             manual = root.optJSONObject("manual")?.let { manualFromJson(it) },
+            reminded = root.optJSONArray("reminded")?.let { array ->
+                (0 until array.length()).map { array.optString(it) }.filter { it.isNotEmpty() }.toSet()
+            } ?: emptySet(),
         )
     } catch (e: Exception) {
         AppState()

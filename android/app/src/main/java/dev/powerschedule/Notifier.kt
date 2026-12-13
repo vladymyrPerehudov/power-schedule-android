@@ -67,6 +67,20 @@ object Notifier {
         }
     }
 
+    /** One reminder per outage, announcing that it starts in [minutesLeft] minutes. */
+    fun notifyOutageSoon(context: Context, key: String, minutesLeft: Int, start: Int, end: Int) {
+        ensureChannels(context)
+        val range = "${formatMinutes(start)}-${formatMinutes(end)}"
+        val notification = Notification.Builder(context, CHANNEL_SCHEDULE)
+            .setSmallIcon(R.drawable.ic_stat_power)
+            .setContentTitle("Power outage in $minutesLeft min")
+            .setContentText(range)
+            .setContentIntent(openAppIntent(context))
+            .setAutoCancel(true)
+            .build()
+        manager(context).notify(key.hashCode(), notification)
+    }
+
     fun notifyFailure(context: Context, message: String) {
         ensureChannels(context)
         val notification = Notification.Builder(context, CHANNEL_PROBLEMS)

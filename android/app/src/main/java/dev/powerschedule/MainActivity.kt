@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private lateinit var bannerView: TextView
     private lateinit var autoSwitch: Switch
     private lateinit var intervalInput: EditText
+    private lateinit var reminderInput: EditText
     private lateinit var startInput: EditText
     private lateinit var endInput: EditText
     private lateinit var groupInput: EditText
@@ -154,6 +155,7 @@ class MainActivity : Activity() {
         }
         column.addWithMargin(autoSwitch, 8)
         intervalInput = addInput(column, "Check interval, minutes (1-120)", numeric = true)
+        reminderInput = addInput(column, "Outage reminder, minutes before (0 = off, max 120)", numeric = true)
         startInput = addInput(column, "Active from, HH:MM (Kyiv time)")
         endInput = addInput(column, "Active until, HH:MM")
         column.addWithMargin(TextView(this).apply {
@@ -227,6 +229,7 @@ class MainActivity : Activity() {
         autoSwitch.isChecked = config.autoEnabled
         updatingUi = false
         intervalInput.setText(config.intervalMinutes.toString())
+        reminderInput.setText(config.reminderMinutes.toString())
         startInput.setText(config.activeStart)
         endInput.setText(config.activeEnd)
         groupInput.setText(config.group)
@@ -244,6 +247,7 @@ class MainActivity : Activity() {
     private fun saveSettings() {
         val group = groupInput.text.toString().trim()
         val interval = intervalInput.text.toString().trim().toIntOrNull()
+        val reminder = reminderInput.text.toString().trim().toIntOrNull()
         val start = startInput.text.toString().trim()
         val end = endInput.text.toString().trim()
 
@@ -253,6 +257,10 @@ class MainActivity : Activity() {
         }
         if (interval == null || interval !in MIN_INTERVAL_MINUTES..MAX_INTERVAL_MINUTES) {
             toast("Interval must be between $MIN_INTERVAL_MINUTES and $MAX_INTERVAL_MINUTES minutes")
+            return
+        }
+        if (reminder == null || reminder !in MIN_REMINDER_MINUTES..MAX_REMINDER_MINUTES) {
+            toast("Reminder must be between $MIN_REMINDER_MINUTES and $MAX_REMINDER_MINUTES minutes")
             return
         }
         val startMinute = if (start.isEmpty()) null else parseClock(start)
@@ -273,6 +281,7 @@ class MainActivity : Activity() {
                 intervalMinutes = interval,
                 activeStart = startMinute?.let { formatMinutes(it) } ?: "",
                 activeEnd = endMinute?.let { formatMinutes(it) } ?: "",
+                reminderMinutes = reminder,
             ),
         )
         // Another group has a different schedule, so the saved one no longer applies.
@@ -385,10 +394,11 @@ class MainActivity : Activity() {
         val now = ZonedDateTime.now(KYIV)
         val window = config.activeWindow()
         val base = if (state.lastAutoMillis == 0L) now else Instant.ofEpochMilli(state.lastAutoMillis).atZone(KYIV)
-        var next = nextCheckAt(base, config.intervalMinutes, window, fastZonesFor(state, base.toLocalDate()))
+        val reminder = config.reminderMinutes
+        var next = nextCheckAt(base, config.intervalMinutes, window, fastPlanFor(state, base.toLocalDate(), reminder))
         // The estimate is already in the past (late alarm or changed settings): count from now.
         if (next.isBefore(now)) {
-            next = nextCheckAt(now, config.intervalMinutes, window, fastZonesFor(state, now.toLocalDate()))
+            next = nextCheckAt(now, config.intervalMinutes, window, fastPlanFor(state, now.toLocalDate(), reminder))
         }
         val format = if (next.toLocalDate() == now.toLocalDate()) clockFormat else stampFormat
         return "Next auto check: " + format.format(next) + " (Kyiv time)"

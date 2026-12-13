@@ -41,8 +41,8 @@ object Scheduler {
             return
         }
         val now = ZonedDateTime.now(KYIV)
-        val zones = fastZonesFor(Store(appContext).loadState(), now.toLocalDate())
-        val at = nextCheckAt(now, config.intervalMinutes, config.activeWindow(), zones)
+        val plan = fastPlanFor(Store(appContext).loadState(), now.toLocalDate(), config.reminderMinutes)
+        val at = nextCheckAt(now, config.intervalMinutes, config.activeWindow(), plan)
         val triggerAtMillis = at.toInstant().toEpochMilli()
         if (canScheduleExact(appContext)) {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, intent)

@@ -20,6 +20,14 @@ class Store(context: Context) {
         activeEnd = prefs.getString(KEY_ACTIVE_END, DEFAULT_ACTIVE_END) ?: DEFAULT_ACTIVE_END,
         reminderMinutes = prefs.getInt(KEY_REMINDER, DEFAULT_REMINDER_MINUTES)
             .coerceIn(MIN_REMINDER_MINUTES, MAX_REMINDER_MINUTES),
+        fastBeforeMinutes = prefs.getInt(KEY_FAST_BEFORE_MINUTES, DEFAULT_FAST_MINUTES)
+            .coerceIn(MIN_FAST_MINUTES, MAX_FAST_MINUTES),
+        fastBeforeInterval = prefs.getInt(KEY_FAST_BEFORE_INTERVAL, DEFAULT_FAST_INTERVAL)
+            .coerceIn(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES),
+        fastEndMinutes = prefs.getInt(KEY_FAST_END_MINUTES, DEFAULT_FAST_MINUTES)
+            .coerceIn(MIN_FAST_MINUTES, MAX_FAST_MINUTES),
+        fastEndInterval = prefs.getInt(KEY_FAST_END_INTERVAL, DEFAULT_FAST_INTERVAL)
+            .coerceIn(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES),
     )
 
     fun saveConfig(config: AppConfig) {
@@ -32,6 +40,10 @@ class Store(context: Context) {
             .putString(KEY_ACTIVE_START, config.activeStart)
             .putString(KEY_ACTIVE_END, config.activeEnd)
             .putInt(KEY_REMINDER, config.reminderMinutes)
+            .putInt(KEY_FAST_BEFORE_MINUTES, config.fastBeforeMinutes)
+            .putInt(KEY_FAST_BEFORE_INTERVAL, config.fastBeforeInterval)
+            .putInt(KEY_FAST_END_MINUTES, config.fastEndMinutes)
+            .putInt(KEY_FAST_END_INTERVAL, config.fastEndInterval)
             .commit()
     }
 
@@ -51,6 +63,10 @@ class Store(context: Context) {
         const val KEY_ACTIVE_START = "active_start"
         const val KEY_ACTIVE_END = "active_end"
         const val KEY_REMINDER = "reminder_minutes"
+        const val KEY_FAST_BEFORE_MINUTES = "fast_before_minutes"
+        const val KEY_FAST_BEFORE_INTERVAL = "fast_before_interval"
+        const val KEY_FAST_END_MINUTES = "fast_end_minutes"
+        const val KEY_FAST_END_INTERVAL = "fast_end_interval"
         const val KEY_STATE = "state"
     }
 }

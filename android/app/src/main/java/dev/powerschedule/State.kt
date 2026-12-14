@@ -17,6 +17,10 @@ const val DEFAULT_ACTIVE_END = "00:20"
 const val DEFAULT_REMINDER_MINUTES = 20
 const val MIN_REMINDER_MINUTES = 0
 const val MAX_REMINDER_MINUTES = 120
+const val DEFAULT_FAST_MINUTES = 30
+const val MIN_FAST_MINUTES = 0
+const val MAX_FAST_MINUTES = 180
+const val DEFAULT_FAST_INTERVAL = 5
 
 /** How long checks must keep failing before the user is warned. */
 const val FAILURE_ALERT_WINDOW_MINUTES = 30
@@ -31,6 +35,12 @@ data class AppConfig(
     val activeEnd: String = DEFAULT_ACTIVE_END,
     /** Minutes before an outage to remind about it; 0 turns the reminder off. */
     val reminderMinutes: Int = DEFAULT_REMINDER_MINUTES,
+    /** How long before an outage the faster checks run; 0 turns them off. */
+    val fastBeforeMinutes: Int = DEFAULT_FAST_MINUTES,
+    val fastBeforeInterval: Int = DEFAULT_FAST_INTERVAL,
+    /** How long before the end of an outage the faster checks run; 0 turns them off. */
+    val fastEndMinutes: Int = DEFAULT_FAST_MINUTES,
+    val fastEndInterval: Int = DEFAULT_FAST_INTERVAL,
 ) {
     /** The daily window for automatic checks, or null to check around the clock. */
     fun activeWindow(): ActiveWindow? = activeWindowOf(activeStart, activeEnd)

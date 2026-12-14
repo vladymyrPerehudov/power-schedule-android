@@ -37,33 +37,42 @@ fun activeWindowOf(start: String, end: String): ActiveWindow? {
 
 fun minuteOfDay(time: ZonedDateTime): Int = time.hour * 60 + time.minute
 
-/** Interval used instead of the configured one while a change is most likely. */
-const val FAST_INTERVAL_MINUTES = 5
-
-/** How long before the end of an outage the fast interval starts. */
-const val FAST_TAIL_MINUTES = 30
-
 /** A span of the day, in minutes since midnight, from [from] (included) to [to] (excluded). */
-data class FastZone(val from: Int, val to: Int) {
+data class FastZone(val from: Int, val to: Int, val intervalMinutes: Int) {
     fun contains(minuteOfDay: Int): Boolean = minuteOfDay >= from && minuteOfDay < to
 }
 
+private const val MINUTES_PER_DAY = 24 * 60
+
 /**
- * The spans of a day in which the schedule tends to change: for each outage, the grey zone
- * before it and its last [FAST_TAIL_MINUTES]. The grey zone after an outage is not included.
+ * The spans in which the schedule tends to change, for each outage of [schedule]: the
+ * minutes before its start and the last minutes of it, each with its own interval, as set
+ * in [config]. [offset] moves the spans to the following day (pass [MINUTES_PER_DAY]); only
+ * the part that lies within the day (0 to 24:00) is kept.
  */
-fun fastZonesOf(schedule: Schedule): List<FastZone> {
+private fun fastZonesOf(schedule: Schedule, config: AppConfig, offset: Int): List<FastZone> {
     val zones = ArrayList<FastZone>()
+    fun add(from: Int, to: Int, interval: Int) {
+        val start = maxOf(0, from)
+        val end = minOf(MINUTES_PER_DAY, to)
+        if (start < end) zones.add(FastZone(start, end, interval))
+    }
     for (block in buildBlocks(schedule)) {
         if (block.kind != Kind.OFF) continue
-        block.before?.let { zones.add(FastZone(it, block.start)) }
-        zones.add(FastZone(maxOf(block.start, block.end - FAST_TAIL_MINUTES), block.end))
+        val start = offset + block.start
+        val end = offset + block.end
+        if (config.fastBeforeMinutes > 0) {
+            add(start - config.fastBeforeMinutes, start, config.fastBeforeInterval)
+        }
+        if (config.fastEndMinutes > 0) {
+            add(maxOf(start, end - config.fastEndMinutes), end, config.fastEndInterval)
+        }
     }
     return zones
 }
 
 /**
- * What makes the checks of a day denser: the [zones] with the fast interval and the
+ * What makes the checks of a day denser: the [zones] with their own intervals and the
  * [checkpoints] (minutes since midnight) at which a check must run exactly, such as the
  * moment an outage reminder is due.
  */
@@ -73,37 +82,35 @@ data class FastPlan(
 )
 
 /**
- * The fast plan of [day] from the saved state. A reminder checkpoint is [reminderMinutes]
- * before the start of an outage of [day], or of the next day when that moment is still
- * on [day]. Empty when there is no saved schedule.
+ * The fast plan of [day] from the saved state, covering the outages of [day] and the
+ * early outages of the next day. A reminder checkpoint is the reminder time before the
+ * start of such an outage, when that moment is on [day]. Empty when nothing is saved.
  */
-fun fastPlanFor(state: AppState, day: LocalDate, reminderMinutes: Int): FastPlan {
+fun fastPlanFor(state: AppState, day: LocalDate, config: AppConfig): FastPlan {
     val today = state.days[day.toString()]?.times
-    val zones = today?.let { fastZonesOf(it) } ?: emptyList()
-    if (reminderMinutes <= 0) return FastPlan(zones)
-    val checkpoints = ArrayList<Int>()
-    if (today != null) {
-        for (block in buildBlocks(today)) {
-            if (block.kind == Kind.OFF && block.start >= reminderMinutes) checkpoints.add(block.start - reminderMinutes)
-        }
-    }
     val tomorrow = state.days[day.plusDays(1).toString()]?.times
-    if (tomorrow != null) {
-        for (block in buildBlocks(tomorrow)) {
-            val at = MINUTES_PER_DAY + block.start - reminderMinutes
-            if (block.kind == Kind.OFF && at < MINUTES_PER_DAY) checkpoints.add(at)
+    val zones = ArrayList<FastZone>()
+    today?.let { zones.addAll(fastZonesOf(it, config, 0)) }
+    tomorrow?.let { zones.addAll(fastZonesOf(it, config, MINUTES_PER_DAY)) }
+    val checkpoints = ArrayList<Int>()
+    val reminder = config.reminderMinutes
+    if (reminder > 0) {
+        for ((schedule, offset) in listOf(today to 0, tomorrow to MINUTES_PER_DAY)) {
+            if (schedule == null) continue
+            for (block in buildBlocks(schedule)) {
+                val at = offset + block.start - reminder
+                if (block.kind == Kind.OFF && at in 0 until MINUTES_PER_DAY) checkpoints.add(at)
+            }
         }
     }
     return FastPlan(zones, checkpoints)
 }
 
-private const val MINUTES_PER_DAY = 24 * 60
-
 /**
  * When the next automatic check should run: [intervalMinutes] after [now], or, if that
  * falls outside [window], at the next start of the window. Inside a fast zone of [plan] the
- * interval is at most [FAST_INTERVAL_MINUTES], and a check never skips over the start of a
- * zone or a checkpoint later the same day.
+ * interval is at most that of the zone, and a check never skips over the start of a zone
+ * or a checkpoint later the same day.
  */
 fun nextCheckAt(
     now: ZonedDateTime,
@@ -112,8 +119,8 @@ fun nextCheckAt(
     plan: FastPlan = FastPlan(),
 ): ZonedDateTime {
     val nowMinute = minuteOfDay(now)
-    val inFastZone = plan.zones.any { it.contains(nowMinute) }
-    val step = if (inFastZone) minOf(intervalMinutes, FAST_INTERVAL_MINUTES) else intervalMinutes
+    val zoneInterval = plan.zones.filter { it.contains(nowMinute) }.minOfOrNull { it.intervalMinutes }
+    val step = if (zoneInterval != null) minOf(intervalMinutes, zoneInterval) else intervalMinutes
     var candidate = now.plusMinutes(step.toLong())
     for (minute in plan.zones.map { it.from } + plan.checkpoints) {
         val point = now.toLocalDate().atTime(minute / 60, minute % 60).atZone(now.zone)
@@ -127,7 +134,7 @@ fun nextCheckAt(
 }
 
 /** An outage that starts within the reminder time and has not been announced yet. */
-data class Reminder(val key: String, val start: Int, val end: Int, val minutesLeft: Int)
+data class Reminder(val key: String, val start: Int, val end: Int, val startAtMillis: Long)
 
 /**
  * The outages of today and tomorrow that start in at most [reminderMinutes] from [now] and are
@@ -155,7 +162,7 @@ fun dueReminders(
             val key = "$day ${formatMinutes(block.start)}"
             if (key in state.reminded) continue
             if (window != null && !window.contains(minuteOfDay(startAt.minusMinutes(reminderMinutes.toLong())))) continue
-            due.add(Reminder(key, block.start, block.end, minutesLeft))
+            due.add(Reminder(key, block.start, block.end, startAt.toInstant().toEpochMilli()))
         }
     }
     return due

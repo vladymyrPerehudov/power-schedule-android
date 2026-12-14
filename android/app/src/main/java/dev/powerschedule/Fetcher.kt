@@ -118,7 +118,7 @@ object Fetcher {
             val due = dueReminders(state.copy(reminded = reminded), now, config.reminderMinutes, config.activeWindow())
             for (reminder in due) {
                 try {
-                    Notifier.notifyOutageSoon(context, reminder.key, reminder.minutesLeft, reminder.start, reminder.end)
+                    Notifier.notifyOutageSoon(context, reminder.key, reminder.start, reminder.end, reminder.startAtMillis)
                     reminded = reminded + reminder.key
                 } catch (e: Exception) {
                     Log.e(TAG, "Could not post a reminder", e)

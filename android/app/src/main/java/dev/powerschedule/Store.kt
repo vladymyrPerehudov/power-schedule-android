@@ -9,8 +9,6 @@ class Store(context: Context) {
 
     fun loadConfig(): AppConfig = AppConfig(
         group = prefs.getString(KEY_GROUP, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_GROUP,
-        debugKey = prefs.getString(KEY_DEBUG_KEY, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_DEBUG_KEY,
-        timeParam = prefs.getString(KEY_TIME_PARAM, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_TIME_PARAM,
         autoEnabled = prefs.getBoolean(KEY_AUTO_ENABLED, true),
         intervalMinutes = prefs.getInt(KEY_INTERVAL, DEFAULT_INTERVAL_MINUTES)
             .coerceIn(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES),
@@ -33,8 +31,6 @@ class Store(context: Context) {
     fun saveConfig(config: AppConfig) {
         prefs.edit()
             .putString(KEY_GROUP, config.group)
-            .putString(KEY_DEBUG_KEY, config.debugKey)
-            .putString(KEY_TIME_PARAM, config.timeParam)
             .putBoolean(KEY_AUTO_ENABLED, config.autoEnabled)
             .putInt(KEY_INTERVAL, config.intervalMinutes)
             .putString(KEY_ACTIVE_START, config.activeStart)
@@ -56,8 +52,6 @@ class Store(context: Context) {
     private companion object {
         const val PREFS_NAME = "power_schedule"
         const val KEY_GROUP = "group"
-        const val KEY_DEBUG_KEY = "debug_key"
-        const val KEY_TIME_PARAM = "time_param"
         const val KEY_AUTO_ENABLED = "auto_enabled"
         const val KEY_INTERVAL = "interval_minutes"
         const val KEY_ACTIVE_START = "active_start"

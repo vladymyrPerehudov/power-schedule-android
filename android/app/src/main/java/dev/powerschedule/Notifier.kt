@@ -38,6 +38,7 @@ object Notifier {
                 vibrationPattern = longArrayOf(0, 500, 250, 500, 250, 500)
                 enableLights(true)
                 lightColor = Color.parseColor(REMINDER_COLOR)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             },
         )
         manager.createNotificationChannel(
@@ -84,8 +85,9 @@ object Notifier {
     }
 
     /**
-     * One reminder per outage. It shows a live countdown to the start [startAtMillis], stays
-     * until the outage starts and then removes itself.
+     * One reminder per outage. It shows a live countdown to the start [startAtMillis], also on
+     * the lock screen, and stays until the person dismisses it (swipe or tap) or the outage
+     * starts, when it removes itself.
      */
     fun notifyOutageSoon(context: Context, key: String, start: Int, end: Int, startAtMillis: Long) {
         ensureChannels(context)
@@ -103,11 +105,16 @@ object Notifier {
             .setShowWhen(true)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
-            .setOngoing(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(openAppIntent(context))
             .setAutoCancel(true)
         if (untilStart > 0) builder.setTimeoutAfter(untilStart)
         manager(context).notify(key.hashCode(), builder.build())
+    }
+
+    /** Removes the reminder of an outage that is no longer in the schedule. */
+    fun cancelReminder(context: Context, key: String) {
+        manager(context).cancel(key.hashCode())
     }
 
     private fun redText(text: String, color: Int, bold: Boolean): SpannableString =

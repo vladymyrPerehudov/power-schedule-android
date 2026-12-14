@@ -70,6 +70,7 @@ object Fetcher {
         }
         if (manualResult != null) next = next.copy(manual = manualResult)
         if (!manual) next = next.copy(lastAutoMillis = now, lastAutoError = failureMessage)
+        next = dropStaleReminders(appContext, next)
         if (!manual) next = notifyIfNeeded(appContext, config, state, applied, next)
         if (!manual) next = remindIfNeeded(appContext, config, next)
 
@@ -103,6 +104,23 @@ object Fetcher {
             Log.e(TAG, "Could not post a notification", e)
         }
         return next
+    }
+
+    /**
+     * Removes the reminders of outages that the updated schedule no longer has at that time
+     * (moved or cancelled). A moved outage gets a new reminder when its new time comes.
+     */
+    private fun dropStaleReminders(context: Context, state: AppState): AppState {
+        val stale = staleReminderKeys(state, ZonedDateTime.now(KYIV))
+        if (stale.isEmpty()) return state
+        for (key in stale) {
+            try {
+                Notifier.cancelReminder(context, key)
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not remove a reminder", e)
+            }
+        }
+        return state.copy(reminded = state.reminded - stale.toSet())
     }
 
     /**

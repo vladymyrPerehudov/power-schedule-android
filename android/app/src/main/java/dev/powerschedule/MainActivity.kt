@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -65,8 +66,6 @@ class MainActivity : Activity() {
     private lateinit var startInput: EditText
     private lateinit var endInput: EditText
     private lateinit var groupInput: EditText
-    private lateinit var debugKeyInput: EditText
-    private lateinit var timeInput: EditText
     private lateinit var permissionsView: TextView
     private lateinit var notificationsButton: Button
     private lateinit var batteryButton: Button
@@ -160,21 +159,35 @@ class MainActivity : Activity() {
         column.addWithMargin(autoSwitch, 8)
         intervalInput = addInput(column, "Check interval, minutes (1-120)", numeric = true)
         reminderInput = addInput(column, "Outage reminder, minutes before (0 = off, max 120)", numeric = true)
-        column.addWithMargin(subheading("Faster checks before an outage"), 20)
-        fastBeforeMinutesInput = addInput(column, "Start, minutes before the outage (0 = off, max 180)", numeric = true)
-        fastBeforeIntervalInput = addInput(column, "Check interval there, minutes (1-120)", numeric = true)
-        column.addWithMargin(subheading("Faster checks at the end of an outage"), 20)
-        fastEndMinutesInput = addInput(column, "Last minutes of the outage (0 = off, max 180)", numeric = true)
-        fastEndIntervalInput = addInput(column, "Check interval there, minutes (1-120)", numeric = true)
-        startInput = addInput(column, "Active from, HH:MM (Kyiv time)")
-        endInput = addInput(column, "Active until, HH:MM")
-        column.addWithMargin(TextView(this).apply {
-            text = "Outside this window no checks run. Leave both empty to check around the clock."
-            textSize = 12f
-        }, 4)
+        val before = addPairBlock(
+            column,
+            "Faster checks before an outage",
+            "Start, min before outage",
+            "Check every, min",
+            FAST_BLOCK_HINT,
+        )
+        fastBeforeMinutesInput = before.first
+        fastBeforeIntervalInput = before.second
+        val end = addPairBlock(
+            column,
+            "Faster checks at the end of an outage",
+            "Last minutes of outage",
+            "Check every, min",
+            FAST_BLOCK_HINT,
+        )
+        fastEndMinutesInput = end.first
+        fastEndIntervalInput = end.second
+        val hours = addPairBlock(
+            column,
+            "Active hours (Kyiv time)",
+            "From, HH:MM",
+            "Until, HH:MM",
+            "Outside this window no checks run. Leave both empty to check around the clock.",
+            numeric = false,
+        )
+        startInput = hours.first
+        endInput = hours.second
         groupInput = addInput(column, "Group (subqueue), e.g. 1.2")
-        debugKeyInput = addInput(column, "x-debug-key header")
-        timeInput = addInput(column, "time query parameter")
         column.addWithMargin(Button(this).apply {
             text = "Save settings"
             setOnClickListener { saveSettings() }
@@ -211,6 +224,60 @@ class MainActivity : Activity() {
         text = label
         textSize = 15f
         setTypeface(typeface, android.graphics.Typeface.BOLD)
+    }
+
+    /**
+     * A bordered block with a title and two fields side by side, with a hint underneath.
+     * Returns the left and the right input.
+     */
+    private fun addPairBlock(
+        column: LinearLayout,
+        title: String,
+        leftLabel: String,
+        rightLabel: String,
+        hint: String,
+        numeric: Boolean = true,
+    ): Pair<EditText, EditText> {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(14))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor(BLOCK_BORDER))
+            }
+        }
+        card.addView(subheading(title))
+        val (leftColumn, leftInput) = labeledInput(leftLabel, numeric)
+        val (rightColumn, rightInput) = labeledInput(rightLabel, numeric)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(
+            leftColumn,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(12) },
+        )
+        row.addView(rightColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        card.addWithMargin(row, 8)
+        card.addWithMargin(TextView(this).apply {
+            text = hint
+            textSize = 11f
+        }, 6)
+        column.addWithMargin(card, 20)
+        return leftInput to rightInput
+    }
+
+    private fun labeledInput(label: String, numeric: Boolean): Pair<LinearLayout, EditText> {
+        val input = EditText(this).apply {
+            setSingleLine(true)
+            if (numeric) inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+                text = label
+                textSize = 12f
+            })
+            addView(input)
+        }
+        return box to input
     }
 
     private fun addInput(column: LinearLayout, label: String, numeric: Boolean = false): EditText {
@@ -253,8 +320,6 @@ class MainActivity : Activity() {
         startInput.setText(config.activeStart)
         endInput.setText(config.activeEnd)
         groupInput.setText(config.group)
-        debugKeyInput.setText(config.debugKey)
-        timeInput.setText(config.timeParam)
     }
 
     /** The Auto check switch takes effect at once; the other settings need "Save settings". */
@@ -299,8 +364,6 @@ class MainActivity : Activity() {
         store.saveConfig(
             AppConfig(
                 group = group,
-                debugKey = debugKeyInput.text.toString().trim().ifEmpty { DEFAULT_DEBUG_KEY },
-                timeParam = timeInput.text.toString().trim().ifEmpty { DEFAULT_TIME_PARAM },
                 autoEnabled = autoSwitch.isChecked,
                 intervalMinutes = interval,
                 activeStart = startMinute?.let { formatMinutes(it) } ?: "",
@@ -505,6 +568,8 @@ class MainActivity : Activity() {
         const val GREY = "#9E9E9E"
         const val GREEN_TRACK = "#2E6B36"
         const val GREY_TRACK = "#4A4A4A"
+        const val BLOCK_BORDER = "#6B6B6B"
+        const val FAST_BLOCK_HINT = "0 minutes = off. Minutes 1-180, interval 1-120."
 
         // Tags as produced by renderDays: the label wrapped in non-breaking spaces.
         val MARK_STYLES = listOf(

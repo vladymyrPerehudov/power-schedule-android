@@ -133,6 +133,24 @@ fun nextCheckAt(
     return date.atTime(window.startMinute / 60, window.startMinute % 60).atZone(candidate.zone)
 }
 
+/**
+ * Keys of announced outages that have not started yet but are no longer in the saved
+ * schedule of their day, because the schedule was updated and the outage moved or was
+ * cancelled. A day without a saved schedule says nothing, so its keys stay.
+ */
+fun staleReminderKeys(state: AppState, now: ZonedDateTime): List<String> {
+    val stale = ArrayList<String>()
+    for (key in state.reminded) {
+        val day = runCatching { LocalDate.parse(key.substringBefore(' ')) }.getOrNull() ?: continue
+        val start = parseClock(key.substringAfter(' ', "")) ?: continue
+        val startAt = day.atStartOfDay(now.zone).plusMinutes(start.toLong())
+        if (!startAt.isAfter(now)) continue
+        val schedule = state.days[day.toString()]?.times ?: continue
+        if (buildBlocks(schedule).none { it.kind == Kind.OFF && it.start == start }) stale.add(key)
+    }
+    return stale
+}
+
 /** An outage that starts within the reminder time and has not been announced yet. */
 data class Reminder(val key: String, val start: Int, val end: Int, val startAtMillis: Long)
 

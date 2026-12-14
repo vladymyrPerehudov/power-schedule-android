@@ -7,8 +7,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 const val DEFAULT_GROUP = "1.2"
-const val DEFAULT_DEBUG_KEY = "MTAzMi80NzkwNC8z"
-const val DEFAULT_TIME_PARAM = "1032479043"
 const val DEFAULT_INTERVAL_MINUTES = 10
 const val MIN_INTERVAL_MINUTES = 1
 const val MAX_INTERVAL_MINUTES = 120
@@ -27,8 +25,6 @@ const val FAILURE_ALERT_WINDOW_MINUTES = 30
 
 data class AppConfig(
     val group: String = DEFAULT_GROUP,
-    val debugKey: String = DEFAULT_DEBUG_KEY,
-    val timeParam: String = DEFAULT_TIME_PARAM,
     val autoEnabled: Boolean = true,
     val intervalMinutes: Int = DEFAULT_INTERVAL_MINUTES,
     val activeStart: String = DEFAULT_ACTIVE_START,

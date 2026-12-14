@@ -58,6 +58,10 @@ class MainActivity : Activity() {
     private lateinit var autoSwitch: Switch
     private lateinit var intervalInput: EditText
     private lateinit var reminderInput: EditText
+    private lateinit var fastBeforeMinutesInput: EditText
+    private lateinit var fastBeforeIntervalInput: EditText
+    private lateinit var fastEndMinutesInput: EditText
+    private lateinit var fastEndIntervalInput: EditText
     private lateinit var startInput: EditText
     private lateinit var endInput: EditText
     private lateinit var groupInput: EditText
@@ -156,6 +160,12 @@ class MainActivity : Activity() {
         column.addWithMargin(autoSwitch, 8)
         intervalInput = addInput(column, "Check interval, minutes (1-120)", numeric = true)
         reminderInput = addInput(column, "Outage reminder, minutes before (0 = off, max 120)", numeric = true)
+        column.addWithMargin(subheading("Faster checks before an outage"), 20)
+        fastBeforeMinutesInput = addInput(column, "Start, minutes before the outage (0 = off, max 180)", numeric = true)
+        fastBeforeIntervalInput = addInput(column, "Check interval there, minutes (1-120)", numeric = true)
+        column.addWithMargin(subheading("Faster checks at the end of an outage"), 20)
+        fastEndMinutesInput = addInput(column, "Last minutes of the outage (0 = off, max 180)", numeric = true)
+        fastEndIntervalInput = addInput(column, "Check interval there, minutes (1-120)", numeric = true)
         startInput = addInput(column, "Active from, HH:MM (Kyiv time)")
         endInput = addInput(column, "Active until, HH:MM")
         column.addWithMargin(TextView(this).apply {
@@ -197,6 +207,12 @@ class MainActivity : Activity() {
         textSize = 18f
     }
 
+    private fun subheading(label: String): TextView = TextView(this).apply {
+        text = label
+        textSize = 15f
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+    }
+
     private fun addInput(column: LinearLayout, label: String, numeric: Boolean = false): EditText {
         column.addWithMargin(TextView(this).apply {
             text = label
@@ -230,6 +246,10 @@ class MainActivity : Activity() {
         updatingUi = false
         intervalInput.setText(config.intervalMinutes.toString())
         reminderInput.setText(config.reminderMinutes.toString())
+        fastBeforeMinutesInput.setText(config.fastBeforeMinutes.toString())
+        fastBeforeIntervalInput.setText(config.fastBeforeInterval.toString())
+        fastEndMinutesInput.setText(config.fastEndMinutes.toString())
+        fastEndIntervalInput.setText(config.fastEndInterval.toString())
         startInput.setText(config.activeStart)
         endInput.setText(config.activeEnd)
         groupInput.setText(config.group)
@@ -263,6 +283,10 @@ class MainActivity : Activity() {
             toast("Reminder must be between $MIN_REMINDER_MINUTES and $MAX_REMINDER_MINUTES minutes")
             return
         }
+        val fastBeforeMinutes = checkedNumber(fastBeforeMinutesInput, "Minutes before the outage", MIN_FAST_MINUTES..MAX_FAST_MINUTES) ?: return
+        val fastBeforeInterval = checkedNumber(fastBeforeIntervalInput, "Interval before the outage", MIN_INTERVAL_MINUTES..MAX_INTERVAL_MINUTES) ?: return
+        val fastEndMinutes = checkedNumber(fastEndMinutesInput, "Last minutes of the outage", MIN_FAST_MINUTES..MAX_FAST_MINUTES) ?: return
+        val fastEndInterval = checkedNumber(fastEndIntervalInput, "Interval at the end of the outage", MIN_INTERVAL_MINUTES..MAX_INTERVAL_MINUTES) ?: return
         val startMinute = if (start.isEmpty()) null else parseClock(start)
         val endMinute = if (end.isEmpty()) null else parseClock(end)
         val validHours = (start.isEmpty() && end.isEmpty()) || (startMinute != null && endMinute != null)
@@ -282,6 +306,10 @@ class MainActivity : Activity() {
                 activeStart = startMinute?.let { formatMinutes(it) } ?: "",
                 activeEnd = endMinute?.let { formatMinutes(it) } ?: "",
                 reminderMinutes = reminder,
+                fastBeforeMinutes = fastBeforeMinutes,
+                fastBeforeInterval = fastBeforeInterval,
+                fastEndMinutes = fastEndMinutes,
+                fastEndInterval = fastEndInterval,
             ),
         )
         // Another group has a different schedule, so the saved one no longer applies.
@@ -290,6 +318,16 @@ class MainActivity : Activity() {
         loadSettingsIntoInputs()
         render()
         toast("Settings saved")
+    }
+
+    /** The number in [input] if it is within [range]; otherwise shows a message and returns null. */
+    private fun checkedNumber(input: EditText, label: String, range: IntRange): Int? {
+        val value = input.text.toString().trim().toIntOrNull()
+        if (value == null || value !in range) {
+            toast("$label must be between ${range.first} and ${range.last}")
+            return null
+        }
+        return value
     }
 
     private fun fetch() {
@@ -394,11 +432,10 @@ class MainActivity : Activity() {
         val now = ZonedDateTime.now(KYIV)
         val window = config.activeWindow()
         val base = if (state.lastAutoMillis == 0L) now else Instant.ofEpochMilli(state.lastAutoMillis).atZone(KYIV)
-        val reminder = config.reminderMinutes
-        var next = nextCheckAt(base, config.intervalMinutes, window, fastPlanFor(state, base.toLocalDate(), reminder))
+        var next = nextCheckAt(base, config.intervalMinutes, window, fastPlanFor(state, base.toLocalDate(), config))
         // The estimate is already in the past (late alarm or changed settings): count from now.
         if (next.isBefore(now)) {
-            next = nextCheckAt(now, config.intervalMinutes, window, fastPlanFor(state, now.toLocalDate(), reminder))
+            next = nextCheckAt(now, config.intervalMinutes, window, fastPlanFor(state, now.toLocalDate(), config))
         }
         val format = if (next.toLocalDate() == now.toLocalDate()) clockFormat else stampFormat
         return "Next auto check: " + format.format(next) + " (Kyiv time)"

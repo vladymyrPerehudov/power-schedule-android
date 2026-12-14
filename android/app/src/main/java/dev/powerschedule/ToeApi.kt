@@ -15,6 +15,10 @@ object ToeApi {
     private const val USER_AGENT = "toe-power-schedule-app/1.0 (personal use)"
     private const val TIMEOUT_MS = 10_000
 
+    // Fixed values the site itself sends with its requests.
+    private const val DEBUG_KEY = "MTAzMi80NzkwNC8z"
+    private const val TIME_PARAM = "1032479043"
+
     private val STAMP_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'+00:00'")
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
@@ -25,7 +29,7 @@ object ToeApi {
         val after = midnight.minusHours(12).format(STAMP_FORMAT)
         val before = midnight.plusDays(2).format(STAMP_FORMAT)
         return "$API_URL?after=${enc(after)}&before=${enc(before)}" +
-            "&group%5B%5D=${enc(config.group)}&time=${enc(config.timeParam)}"
+            "&group%5B%5D=${enc(config.group)}&time=${enc(TIME_PARAM)}"
     }
 
     /** Fetches the raw API payload. Throws [ApiException] or an IOException on failure. */
@@ -39,7 +43,7 @@ object ToeApi {
             connection.setRequestProperty("Origin", SITE_ORIGIN)
             connection.setRequestProperty("Referer", "$SITE_ORIGIN/")
             connection.setRequestProperty("User-Agent", USER_AGENT)
-            connection.setRequestProperty("X-Debug-Key", config.debugKey)
+            connection.setRequestProperty("X-Debug-Key", DEBUG_KEY)
 
             val code = connection.responseCode
             if (code !in 200..299) throw ApiException("HTTP $code")

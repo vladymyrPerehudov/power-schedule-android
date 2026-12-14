@@ -41,7 +41,7 @@ object Scheduler {
             return
         }
         val now = ZonedDateTime.now(KYIV)
-        val plan = fastPlanFor(Store(appContext).loadState(), now.toLocalDate(), config.reminderMinutes)
+        val plan = fastPlanFor(Store(appContext).loadState(), now.toLocalDate(), config)
         val at = nextCheckAt(now, config.intervalMinutes, config.activeWindow(), plan)
         val triggerAtMillis = at.toInstant().toEpochMilli()
         if (canScheduleExact(appContext)) {

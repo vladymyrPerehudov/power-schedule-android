@@ -8,12 +8,20 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 
 /** Posts the push notifications of the background checks. */
 object Notifier {
     private const val CHANNEL_SCHEDULE = "schedule_changes"
     private const val CHANNEL_PROBLEMS = "monitor_problems"
+    private const val CHANNEL_REMINDERS = "outage_reminders"
+    private const val REMINDER_COLOR = "#D32F2F"
     private const val ID_FAILURE = 1
 
     private fun manager(context: Context): NotificationManager =
@@ -23,6 +31,14 @@ object Notifier {
         val manager = manager(context)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_SCHEDULE, "Schedule changes", NotificationManager.IMPORTANCE_HIGH),
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_REMINDERS, "Outage reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 500, 250, 500, 250, 500)
+                enableLights(true)
+                lightColor = Color.parseColor(REMINDER_COLOR)
+            },
         )
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_PROBLEMS, "Monitor problems", NotificationManager.IMPORTANCE_LOW),
@@ -67,19 +83,38 @@ object Notifier {
         }
     }
 
-    /** One reminder per outage, announcing that it starts in [minutesLeft] minutes. */
-    fun notifyOutageSoon(context: Context, key: String, minutesLeft: Int, start: Int, end: Int) {
+    /**
+     * One reminder per outage. It shows a live countdown to the start [startAtMillis], stays
+     * until the outage starts and then removes itself.
+     */
+    fun notifyOutageSoon(context: Context, key: String, start: Int, end: Int, startAtMillis: Long) {
         ensureChannels(context)
-        val range = "${formatMinutes(start)}-${formatMinutes(end)}"
-        val notification = Notification.Builder(context, CHANNEL_SCHEDULE)
+        val red = Color.parseColor(REMINDER_COLOR)
+        val title = redText("\u26A1 Power outage at ${formatMinutes(start)}", red, bold = true)
+        val range = redText("${formatMinutes(start)}-${formatMinutes(end)}", red, bold = false)
+        val untilStart = startAtMillis - System.currentTimeMillis()
+        val builder = Notification.Builder(context, CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat_power)
-            .setContentTitle("Power outage in $minutesLeft min")
+            .setColor(red)
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setContentTitle(title)
             .setContentText(range)
+            .setWhen(startAtMillis)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setOngoing(true)
             .setContentIntent(openAppIntent(context))
             .setAutoCancel(true)
-            .build()
-        manager(context).notify(key.hashCode(), notification)
+        if (untilStart > 0) builder.setTimeoutAfter(untilStart)
+        manager(context).notify(key.hashCode(), builder.build())
     }
+
+    private fun redText(text: String, color: Int, bold: Boolean): SpannableString =
+        SpannableString(text).apply {
+            setSpan(ForegroundColorSpan(color), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (bold) setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
 
     fun notifyFailure(context: Context, message: String) {
         ensureChannels(context)

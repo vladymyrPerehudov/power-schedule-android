@@ -2,6 +2,7 @@ package dev.powerschedule
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -192,6 +193,15 @@ class MainActivity : Activity() {
             text = "Save settings"
             setOnClickListener { saveSettings() }
         }, 12)
+        column.addWithMargin(Button(this).apply {
+            text = "Clear saved schedule"
+            setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_delete, 0, 0, 0)
+            setOnClickListener { confirmClearSchedule() }
+        }, 4)
+        column.addWithMargin(TextView(this).apply {
+            text = "For testing: the next fetch reports the schedule as updated and sends notifications."
+            textSize = 11f
+        }, 4)
 
         column.addWithMargin(heading("Background checks"), 32)
         permissionsView = TextView(this).apply { textSize = 14f }
@@ -381,6 +391,38 @@ class MainActivity : Activity() {
         loadSettingsIntoInputs()
         render()
         toast("Settings saved")
+    }
+
+    private fun confirmClearSchedule() {
+        AlertDialog.Builder(this)
+            .setMessage("Clear the saved schedule? The next fetch will report it as updated.")
+            .setPositiveButton("Clear") { _, _ -> clearSavedSchedule() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /**
+     * Erases the saved outage times but keeps the saved days, so the next fetch compares with
+     * an empty schedule and reports every day as updated. (Dropping the days as well would make
+     * the next fetch an initial load, which stays silent.) The reminders already sent are
+     * forgotten too, so they can be tested again.
+     */
+    private fun clearSavedSchedule() {
+        val state = store.loadState()
+        if (state.days.isEmpty()) {
+            toast("No saved schedule yet")
+            return
+        }
+        store.saveState(
+            state.copy(
+                days = state.days.mapValues { it.value.copy(times = emptyMap()) },
+                reminded = emptySet(),
+                manual = null,
+                note = "",
+            ),
+        )
+        render()
+        toast("Saved schedule cleared")
     }
 
     /** The number in [input] if it is within [range]; otherwise shows a message and returns null. */

@@ -71,6 +71,7 @@ class MainActivity : Activity() {
     private lateinit var notificationsButton: Button
     private lateinit var batteryButton: Button
     private lateinit var alarmsButton: Button
+    private lateinit var fullScreenButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -221,6 +222,11 @@ class MainActivity : Activity() {
             setOnClickListener { requestExactAlarms() }
         }
         column.addWithMargin(alarmsButton, 4)
+        fullScreenButton = Button(this).apply {
+            text = "Allow full-screen alerts"
+            setOnClickListener { requestFullScreenAlerts() }
+        }
+        column.addWithMargin(fullScreenButton, 4)
 
         return ScrollView(this).apply { addView(column) }
     }
@@ -478,6 +484,14 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun requestFullScreenAlerts() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            openSettingsScreen(
+                Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")),
+            )
+        }
+    }
+
     // ---------------------------------------------------------------- rendering
 
     private fun render() {
@@ -567,14 +581,17 @@ class MainActivity : Activity() {
         val notificationsOk = Notifier.canNotify(this)
         val batteryOk = getSystemService(PowerManager::class.java)!!.isIgnoringBatteryOptimizations(packageName)
         val alarmsOk = Scheduler.canScheduleExact(this)
+        val fullScreenOk = Notifier.canUseFullScreen(this)
         permissionsView.text = listOf(
             "Notifications: " + (if (notificationsOk) "allowed" else "blocked, no alerts will be shown"),
             "Battery: " + (if (batteryOk) "unrestricted" else "optimized, checks may be delayed"),
             "Exact alarms: " + (if (alarmsOk) "allowed" else "not allowed, checks may be late"),
+            "Full-screen alerts: " + (if (fullScreenOk) "allowed" else "not allowed, reminders show only as a notification"),
         ).joinToString("\n")
         notificationsButton.visibility = if (notificationsOk) View.GONE else View.VISIBLE
         batteryButton.visibility = if (batteryOk) View.GONE else View.VISIBLE
         alarmsButton.visibility = if (alarmsOk) View.GONE else View.VISIBLE
+        fullScreenButton.visibility = if (fullScreenOk) View.GONE else View.VISIBLE
     }
 
     /** Turns the NEW / UPDATED tags in [text] into small coloured labels. */

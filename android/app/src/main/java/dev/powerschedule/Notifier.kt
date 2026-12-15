@@ -51,6 +51,23 @@ object Notifier {
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
 
+    /** False when the person has not allowed full-screen alerts (Android 14 and later). */
+    fun canUseFullScreen(context: Context): Boolean =
+        Build.VERSION.SDK_INT < 34 || manager(context).canUseFullScreenIntent()
+
+    private fun reminderScreenIntent(context: Context, key: String, start: Int, end: Int, startAtMillis: Long): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            key.hashCode(),
+            Intent(context, ReminderActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(ReminderActivity.EXTRA_KEY, key)
+                .putExtra(ReminderActivity.EXTRA_START, start)
+                .putExtra(ReminderActivity.EXTRA_END, end)
+                .putExtra(ReminderActivity.EXTRA_START_AT, startAtMillis),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )!!
+
     private fun openAppIntent(context: Context): PendingIntent =
         PendingIntent.getActivity(
             context,
@@ -87,7 +104,8 @@ object Notifier {
     /**
      * One reminder per outage. It shows a live countdown to the start [startAtMillis], also on
      * the lock screen, and stays until the person dismisses it (swipe or tap) or the outage
-     * starts, when it removes itself.
+     * starts, when it removes itself. Where allowed, it also opens [ReminderActivity] over the
+     * lock screen.
      */
     fun notifyOutageSoon(context: Context, key: String, start: Int, end: Int, startAtMillis: Long) {
         ensureChannels(context)
@@ -107,6 +125,7 @@ object Notifier {
             .setChronometerCountDown(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(openAppIntent(context))
+            .setFullScreenIntent(reminderScreenIntent(context, key, start, end, startAtMillis), true)
             .setAutoCancel(true)
         if (untilStart > 0) builder.setTimeoutAfter(untilStart)
         manager(context).notify(key.hashCode(), builder.build())

@@ -15,6 +15,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import java.time.ZonedDateTime
 
 /** Posts the push notifications of the background checks. */
 object Notifier {
@@ -80,15 +81,23 @@ object Notifier {
     fun notifyChanges(context: Context, changes: List<Change>) {
         ensureChannels(context)
         val manager = manager(context)
+        val now = ZonedDateTime.now(KYIV)
+        val today = now.toLocalDate().toString()
         for (change in changes) {
             val title = (if (change.kind == "New") "New schedule: " else "Schedule updated: ") +
                 dayLabel(change.day)
             val published = formatTimestamp(change.published)
-            val body = formatSchedule(change.schedule) +
+            // Blocks of today that are already over are left out; other days are shown whole.
+            val nowMinute = if (change.day == today) minuteOfDay(now) else null
+            val body = formatSchedule(change.schedule, nowMinute) +
                 (if (published.isEmpty()) "" else "\nPublished: $published")
-            val summary = buildBlocks(change.schedule).firstOrNull { it.kind == Kind.OFF }
-                ?.let { formatBlock(it) }
-                ?: formatSchedule(change.schedule).lines().first()
+            val outages = buildBlocks(change.schedule).filter { it.kind == Kind.OFF }
+            val nextOutage = outages.firstOrNull { !isPast(it, nowMinute) }
+            val summary = when {
+                nextOutage != null -> formatBlock(nextOutage)
+                outages.isNotEmpty() -> "No more outages today"
+                else -> formatSchedule(change.schedule).lines().first()
+            }
             val notification = Notification.Builder(context, CHANNEL_SCHEDULE)
                 .setSmallIcon(R.drawable.ic_stat_power)
                 .setContentTitle(title)

@@ -19,6 +19,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.StrikethroughSpan
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -504,7 +505,8 @@ class MainActivity : Activity() {
         scheduleView.text = if (days.isEmpty()) {
             "No schedule yet. Tap \"$FETCH_LABEL\"."
         } else {
-            withMarkStyles(renderDays(days, marks))
+            val rendered = renderDays(days, marks, ZonedDateTime.now(KYIV))
+            withMarkStyles(rendered.text, rendered.pastRanges)
         }
 
         statusView.text = listOf(manualFetchLine(state), autoFetchLine(state)).joinToString("\n")
@@ -594,9 +596,19 @@ class MainActivity : Activity() {
         fullScreenButton.visibility = if (fullScreenOk) View.GONE else View.VISIBLE
     }
 
-    /** Turns the NEW / UPDATED tags in [text] into small coloured labels. */
-    private fun withMarkStyles(text: String): CharSequence {
+    /**
+     * Turns the NEW / UPDATED tags in [text] into small coloured labels and strikes through
+     * the [pastRanges] of blocks that are already over.
+     */
+    private fun withMarkStyles(text: String, pastRanges: List<IntRange>): CharSequence {
         val spannable = SpannableString(text)
+        for (range in pastRanges) {
+            spannable.setSpan(StrikethroughSpan(), range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            spannable.setSpan(
+                ForegroundColorSpan(Color.parseColor(GREY)),
+                range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
         for ((tag, colors) in MARK_STYLES) {
             var from = text.indexOf(tag)
             while (from >= 0) {

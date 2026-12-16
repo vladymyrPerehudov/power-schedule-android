@@ -138,8 +138,6 @@ fun isPast(block: Block, nowMinute: Int?): Boolean =
 /** The text of a schedule and the ranges of it that belong to blocks that are already over. */
 data class RenderedDays(val text: String, val pastRanges: List<IntRange>)
 
-}
-
 /**
  * Parses a publish timestamp such as "2026-12-09T21:19:51Z" as local (Kyiv) wall-clock
  * time. The API marks these values with "Z", but they are already local time: read as

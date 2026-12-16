@@ -4,6 +4,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import java.time.format.DateTimeParseException
 import java.time.format.TextStyle
 import java.util.Locale
@@ -118,13 +119,25 @@ fun formatBlock(block: Block): String {
     return parts.joinToString(" ")
 }
 
-fun formatSchedule(schedule: Schedule): String {
+fun formatSchedule(schedule: Schedule, nowMinute: Int? = null): String {
     val blocks = buildBlocks(schedule)
     if (blocks.isEmpty()) return "No schedule data"
     if (blocks.none { it.kind != Kind.ON }) {
         return "${Kind.ON.icon} Power on all day (no outages scheduled)"
     }
-    return blocks.joinToString("\n") { formatBlock(it) }
+    return blocks.filterNot { isPast(it, nowMinute) }.joinToString("\n") { formatBlock(it) }
+}
+
+/**
+ * True when [block] is over at [nowMinute] (minutes since midnight): its end has passed, and
+ * so has the grey zone after it, if it has one. False when [nowMinute] is null.
+ */
+fun isPast(block: Block, nowMinute: Int?): Boolean =
+    nowMinute != null && (block.after ?: block.end) <= nowMinute
+
+/** The text of a schedule and the ranges of it that belong to blocks that are already over. */
+data class RenderedDays(val text: String, val pastRanges: List<IntRange>)
+
 }
 
 /**
@@ -174,20 +187,42 @@ fun dayTitle(day: String): String = "\uD83D\uDCC5 ${dayLabel(day)}"
 /**
  * The text shown to the user: one "Last update" line (the newest publish time of any
  * day) followed by one block per day, in date order. [marks] maps a day to a short tag
- * ("NEW", "UPDATED") shown after its heading.
+ * ("NEW", "UPDATED") shown after its heading. With [now], the blocks of today that are
+ * already over are reported in [RenderedDays.pastRanges] so that they can be struck through.
  */
 fun renderDays(
     days: Map<String, DaySchedule>,
     marks: Map<String, String> = emptyMap(),
-): String {
-    if (days.isEmpty()) return ""
+    now: ZonedDateTime? = null,
+): RenderedDays {
+    if (days.isEmpty()) return RenderedDays("", emptyList())
     val sorted = days.toSortedMap()
-    val blocks = sorted.entries.joinToString("\n\n") { (day, entry) ->
-        val tag = marks[day]?.let { "  \u00A0$it\u00A0" } ?: ""
-        dayTitle(day) + tag + "\n" + formatSchedule(entry.times)
-    }
+    val today = now?.toLocalDate()?.toString()
+    val nowMinute = now?.let { minuteOfDay(it) }
+    val text = StringBuilder()
+    val past = ArrayList<IntRange>()
     val update = latestUpdate(sorted.values)
-    return if (update.isEmpty()) blocks else "Last update: $update\n\n$blocks"
+    if (update.isNotEmpty()) text.append("Last update: ").append(update).append("\n\n")
+    var first = true
+    for ((day, entry) in sorted) {
+        if (!first) text.append("\n\n")
+        first = false
+        val tag = marks[day]?.let { "  \u00A0$it\u00A0" } ?: ""
+        text.append(dayTitle(day)).append(tag).append("\n")
+        val blocks = buildBlocks(entry.times)
+        if (blocks.isEmpty() || blocks.none { it.kind != Kind.ON }) {
+            text.append(formatSchedule(entry.times))
+            continue
+        }
+        val dayNowMinute = if (day == today) nowMinute else null
+        blocks.forEachIndexed { index, block ->
+            if (index > 0) text.append("\n")
+            val start = text.length
+            text.append(formatBlock(block))
+            if (isPast(block, dayNowMinute)) past.add(start until text.length)
+        }
+    }
+    return RenderedDays(text.toString(), past)
 }
 
 /**
